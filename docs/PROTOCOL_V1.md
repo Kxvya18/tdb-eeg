@@ -97,3 +97,33 @@ Corollary 2); TDB-EEG with electrode labels shuffled.
 
 Runs execute on NForce (RTX 3060) only after Ram approves each launch. A one-fold timing
 check comes first, and a firm estimate is given before the full runs.
+
+## Amendment A (15 December 2026, written before any result existed)
+
+Implementation details fixed while writing the code; none were informed by data.
+
+1. **COG-BCI length.** MATB runs last about 299.4 s, so each run is the central 38,016 samples
+   (297 s, 99 steps of 3 s). The recording unit is one MATB easy or difficult run per session:
+   29 participants x 3 sessions x 2 runs. Welch segments still tile exactly ((38,016 - 256) / 128 is an integer).
+2. **Training and prediction.** Neural models train on random contiguous crops of half a recording
+   and predict once per recording from the full recording. Classical models compute their features
+   over the whole recording.
+3. **Compute-driven reduction of the selection.** Inner folds: 3 (not 5). Every neural model gets
+   the same 4 configurations: width {16, 32} x learning rate {1e-3, 3e-3}. Core settings are fixed,
+   not tuned: lambda = 0.9 for every recurrent model, h = 0.25 for TDB-EEG. Logistic regression: C in
+   {0.01, 0.1, 1, 10}. Selection uses seed 1729; the final epoch count is the median of the selected
+   configuration's inner best epochs; final models use all 5 seeds and their probabilities are averaged.
+4. **Readouts.** Model 4 (temporal GCN): node energy, Dirichlet energy and endpoint-symmetric link
+   products x_i^c x_j^c' + x_j^c x_i^c' (c' = c + 1 mod width). Model 6 is identical except for a
+   minus sign, so the only difference between them is the symmetry of the link readout.
+   Model 3 (graph-free): per-channel time averages of the encoder output and its square.
+5. **H1 decision rule.** Each direction-aware model is compared with each direction-blind model
+   (paired, Holm-corrected over the four blind models). H1 holds for a model if every corrected
+   interval excludes zero. The best-versus-best comparison is reported descriptively only.
+6. **Shuffled-electrode ablation.** One fixed random permutation (seed 20261215) of the channels
+   relative to the electrode positions, used for training and testing.
+7. **Surrogates.** Computed on the scaled and clipped test recordings and not clipped again.
+   Every model sees the identical surrogates (seeded by participant and draw).
+8. **H3 flux check.** First surrogate draw of every test recording, every seed. The statistic is the
+   pooled sign agreement between the observed flux change and the Theorem 2 prediction. The null
+   permutes link labels within each recording, and H3 holds if p < 0.05.

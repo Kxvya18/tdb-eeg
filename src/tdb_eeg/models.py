@@ -1,0 +1,169 @@
+"""Neural models of protocol v1. Every model shares the channel encoder and the readout head;
+they differ only in the recurrent core and in which quadratic readouts are time-averaged.
+
+Shapes: recordings enter as (batch, W steps, n channels, step samples).
+"""
+from __future__ import annotations
+
+import torch
+from torch import Tensor, nn
+
+from .graph import SensorGraph
+
+
+class ChannelEncoder(nn.Module):
+    """One small temporal CNN applied identically to every channel at every step."""
+
+    def __init__(self, width: int):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv1d(1, 8, kernel_size=16, stride=4), nn.ELU(),
+            nn.Conv1d(8, width, kernel_size=8, stride=4), nn.ELU(),
+            nn.AdaptiveAvgPool1d(1),
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        b, w, n, s = x.shape
+        return self.net(x.reshape(b * w * n, 1, s)).reshape(b, w, n, -1)
+
+
+class Head(nn.Module):
+    def __init__(self, n_features: int, hidden: int = 32, dropout: float = 0.25):
+        super().__init__()
+        self.net = nn.Sequential(nn.LayerNorm(n_features), nn.Linear(n_features, hidden), nn.ELU(),
+                                 nn.Dropout(dropout), nn.Linear(hidden, 1))
+
+    def forward(self, f: Tensor) -> Tensor:
+        return self.net(f).squeeze(-1)
+
+
+def _links(graph: SensorGraph) -> tuple[Tensor, Tensor]:
+    src = torch.tensor([i for i, _ in graph.links])
+    dst = torch.tensor([j for _, j in graph.links])
+    return src, dst
+
+
+class DiracCore(nn.Module):
+    """z_w = lam * Cay(hA) z_{w-1} + P u_w with A(X, E) = (BK E M^T, -K B^T X M).
+
+    A is skew-adjoint, so the Cayley step is an exact rotation (orthogonal); the input enters
+    the nodes only. Solved by the Schur complement on the node block:
+    (I + a^2 (BK^2B^T) (x) (MM^T)) X' = r1 + a BK r2 M^T, a = h/2.
+    """
+
+    def __init__(self, graph: SensorGraph, width: int, h: float, lam: float):
+        super().__init__()
+        bk = torch.tensor(graph.B * graph.weights[None, :], dtype=torch.float32)
+        self.register_buffer("BK", bk)                    # (n, m)
+        self.register_buffer("Lw", bk @ bk.T)             # B K^2 B^T, (n, n)
+        src, dst = _links(graph)
+        self.register_buffer("src", src)
+        self.register_buffer("dst", dst)
+        self.M = nn.Parameter(torch.eye(width))
+        self.h, self.lam, self.width = h, lam, width
+
+    def _factor(self) -> Tensor:
+        a = self.h / 2
+        n, p = self.Lw.shape[0], self.width
+        nmat = torch.eye(n * p, device=self.M.device) + a * a * torch.kron(self.Lw, self.M @ self.M.T)
+        return torch.linalg.cholesky(nmat)
+
+    def cayley_step(self, X: Tensor, E: Tensor, chol: Tensor) -> tuple[Tensor, Tensor]:
+        a, M = self.h / 2, self.M
+        r1 = X + a * torch.einsum("nm,bmp,qp->bnq", self.BK, E, M)
+        r2 = E - a * torch.einsum("nm,bnp,pq->bmq", self.BK, X, M)
+        rhs = r1 + a * torch.einsum("nm,bmp,qp->bnq", self.BK, r2, M)
+        b, n, p = rhs.shape
+        Xn = torch.cholesky_solve(rhs.reshape(b, n * p, 1), chol).reshape(b, n, p)
+        En = r2 - a * torch.einsum("nm,bnp,pq->bmq", self.BK, Xn, M)
+        return Xn, En
+
+    def forward(self, u: Tensor, flux: bool = True) -> Tensor:
+        b, w, n, p = u.shape
+        chol = self._factor()
+        X = u.new_zeros(b, n, p)
+        E = u.new_zeros(b, self.BK.shape[1], p)
+        node_e = edge_e = fl = 0.0
+        for t in range(w):
+            X, E = self.cayley_step(X, E, chol)
+            X, E = self.lam * X + u[:, t], self.lam * E
+            node_e = node_e + (X ** 2).sum(1)
+            edge_e = edge_e + (E ** 2).sum(1)
+            if flux:
+                fl = fl + E * 0.5 * (X[:, self.src] + X[:, self.dst])
+        feats = [node_e / w, edge_e / w]
+        if flux:
+            feats.append((fl / w).flatten(1))
+        return torch.cat(feats, dim=1)
+
+
+class NodeCore(nn.Module):
+    """Node-only recurrence X_w = lam * S X_{w-1} W^T + u_w with S the symmetric normalised
+    adjacency (|eig| <= 1) and W = exp(Z - Z^T) orthogonal, so rho(lam S (x) W) <= lam < 1.
+
+    link='sym' gives orientation-free link products x_i^c x_j^{c'} + x_j^c x_i^{c'} (standard
+    temporal GCN, model 4); link='anti' gives the orientation-odd version with a minus sign
+    (engineered comparator, model 6). c' = (c + 1) mod width."""
+
+    def __init__(self, graph: SensorGraph, width: int, lam: float, link: str):
+        super().__init__()
+        self.register_buffer("S", torch.tensor(graph.sym_norm_adjacency(), dtype=torch.float32))
+        src, dst = _links(graph)
+        self.register_buffer("src", src)
+        self.register_buffer("dst", dst)
+        self.Z = nn.Parameter(torch.zeros(width, width))
+        self.lam, self.sign = lam, {"sym": 1.0, "anti": -1.0}[link]
+
+    def forward(self, u: Tensor) -> Tensor:
+        b, w, n, p = u.shape
+        W = torch.matrix_exp(self.Z - self.Z.T)
+        X = u.new_zeros(b, n, p)
+        node_e = dir_e = lk = 0.0
+        for t in range(w):
+            X = self.lam * torch.einsum("nk,bkp,qp->bnq", self.S, X, W) + u[:, t]
+            xi, xj = X[:, self.src], X[:, self.dst]
+            node_e = node_e + (X ** 2).sum(1)
+            dir_e = dir_e + ((xi - xj) ** 2).sum(1)
+            lk = lk + xi * xj.roll(-1, dims=-1) + self.sign * xj * xi.roll(-1, dims=-1)
+        return torch.cat([node_e / w, dir_e / w, (lk / w).flatten(1)], dim=1)
+
+
+class SequenceModel(nn.Module):
+    def __init__(self, encoder: ChannelEncoder, core: nn.Module | None, n_features: int, kind: str):
+        super().__init__()
+        self.encoder, self.core, self.kind = encoder, core, kind
+        self.head = Head(n_features)
+
+    def features(self, x: Tensor) -> Tensor:
+        u = self.encoder(x)
+        if self.kind == "graph_free":
+            return torch.cat([u.mean(1), (u ** 2).mean(1)], dim=-1).flatten(1)
+        if self.kind == "tdb_energy_only":
+            return self.core(u, flux=False)
+        return self.core(u)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.head(self.features(x))
+
+
+NEURAL_MODELS = ("graph_free", "temporal_gcn", "temporal_gcn_anti", "tdb", "tdb_energy_only")
+DIRECTION_AWARE = {"tdb", "temporal_gcn_anti"}
+
+
+def build_model(kind: str, graph: SensorGraph, width: int, h: float = 0.1, lam: float = 0.9) -> SequenceModel:
+    enc = ChannelEncoder(width)
+    n, m, p = graph.n, graph.m, width
+    if kind == "graph_free":
+        return SequenceModel(enc, None, 2 * n * p, kind)
+    if kind in ("temporal_gcn", "temporal_gcn_anti"):
+        core = NodeCore(graph, p, lam, "sym" if kind == "temporal_gcn" else "anti")
+        return SequenceModel(enc, core, 2 * p + m * p, kind)
+    if kind == "tdb":
+        return SequenceModel(enc, DiracCore(graph, p, h, lam), 2 * p + m * p, kind)
+    if kind == "tdb_energy_only":
+        return SequenceModel(enc, DiracCore(graph, p, h, lam), 2 * p, kind)
+    raise ValueError(kind)
+
+
+def n_parameters(model: nn.Module) -> int:
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
