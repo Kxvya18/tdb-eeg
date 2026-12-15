@@ -5,10 +5,12 @@ only the checksum-verified raw STEW data in `data/raw` was kept.
 
 ## Status
 
-- Phase 0 (setup): in progress. Local git repository; GitHub remote to be added.
-- Phase 1 (theory): Theorem 1 proved and verified. The planned Dirac-specific
-  direction theorem does not hold in its intended form; see `docs/THEORY_STATUS.md`.
-- No model code and no new results yet.
+- Phase 0 (setup): done. Local git repository; GitHub remote to be added.
+- Phase 1 (theory): frozen. `theory/theory.pdf` holds every statement with full proofs;
+  `verification/` checks each one numerically. `docs/THEORY_STATUS.md` records how we got there,
+  including the claim that failed.
+- Protocol: frozen as `docs/PROTOCOL_V1.md`.
+- Phase 2 (code): next. No model code and no results yet.
 
 ## Data
 
@@ -21,5 +23,6 @@ Raw and derived data are not tracked in git.
 
 ## Layout
 
-- `docs/` theory and protocol documents
+- `theory/` final theory (LaTeX and PDF)
+- `docs/` protocol and theory history
 - `verification/` scripts that check every theorem and formula numerically

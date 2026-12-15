@@ -1,0 +1,184 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{assumption}{Assumption}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\Rev}{\mathcal{R}}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\title{TDB-EEG: theory (frozen v1)}
+\author{}\date{15 December 2026}
+\begin{document}
+\maketitle
+
+Every statement below has been checked numerically by \texttt{verification/verify\_t1\_reversal\_blindness.py} and \texttt{verification/verify\_final.py}; each script also shows that the stated conditions cannot be dropped.
+
+\section{Notation}
+
+\textbf{Recordings.} A recording is $x\in\R^{n\times L}$: $n$ electrodes, $L$ samples, after the preprocessing that every model receives. $x_i(t)$ is electrode $i$ at sample $t\in\{0,\dots,L-1\}$. The \emph{time reversal} is $(\Rev x)_i(t)=x_i(L-1-t)$.
+
+\textbf{Sensor graph.} $\mathcal G$ has $n$ nodes and $m$ undirected links. Each link $\ell$ is given a fixed orientation $\ell=(i\to j)$. The oriented incidence matrix $B\in\R^{n\times m}$ has $B_{i\ell}=-1$, $B_{j\ell}=+1$ and zeros elsewhere; $|B|$ is its entrywise absolute value and $b_\ell$ its $\ell$-th column. $K=\operatorname{diag}(k_1,\dots,k_m)$ with $k_\ell\ge0$ holds the link weights.
+
+\textbf{Stationary sequences.} For a real zero-mean weakly stationary sequence $u_w\in\R^n$, $w\in\mathbb Z$, with absolutely summable autocovariance $R(\tau)=\mathbb E[u_{w+\tau}u_w^\top]$, the cross-spectral density is $S(\nu)=\sum_{\tau\in\mathbb Z}R(\tau)e^{-i\nu\tau}$, $\nu\in[-\pi,\pi]$. $S(\nu)$ is Hermitian, $S(-\nu)=\overline{S(\nu)}$, and $\operatorname{Im}S(\nu)$ is antisymmetric. If $u_j(w)=u_i(w-d)$ (electrode $j$ repeats electrode $i$ after $d$ steps), then $S_{ij}(\nu)=e^{i\nu d}S_{ii}(\nu)$. The time-reversed sequence $v_w=u_{-w}$ has spectral density $S(\nu)^\top$. $\ip{X}{Y}=\sum_{ab}X_{ab}Y_{ab}$ for real matrices.
+
+\textbf{Recurrent graph models.} A linear recurrent core has state $z_w\in\R^N$,
+\begin{equation}\label{eq:rec}
+z_w=\lambda Q z_{w-1}+P u_w,\qquad Q\in\R^{N\times N},\ P\in\R^{N\times n},\ \lambda>0,\ \rho(\lambda Q)<1,
+\end{equation}
+driven by the encoder output $u_w$; $\rho$ is the spectral radius. Its steady state is $z_w=\sum_{k\ge0}(\lambda Q)^kPu_{w-k}$. A \emph{quadratic readout} is $r_w=z_w^\top\Omega z_w$ with $\Omega\in\R^{N\times N}$ symmetric. We write
+\[
+G(\nu)=(I-\lambda e^{-i\nu}Q)^{-1},\qquad H_P(\nu)=P^\top G(\nu)^{\mathsf H}\,\Omega\,G(\nu)P,\qquad J(\nu)=\operatorname{Im}H_P(\nu).
+\]
+$H_P$ is Hermitian, so $J(\nu)$ is real antisymmetric. We call $J$ the \emph{direction kernel} of the pair $(Q,\Omega)$.
+
+\textbf{Dirac core.} The TDB-EEG core uses $N=(n+m)p$, state $z=(X,E)$ with node part $X\in\R^{np}$ and edge part $E\in\R^{mp}$, and
+\[
+A=\begin{pmatrix}0&(BK)\otimes M\\-(KB^\top)\otimes M^\top&0\end{pmatrix},\qquad Q=\operatorname{Cay}(hA)=(I-\tfrac h2A)^{-1}(I+\tfrac h2A),
+\]
+with $M\in\R^{p\times p}$ and step $h>0$. $A$ is skew-symmetric, so $I-\frac h2A$ is invertible and $Q$ is orthogonal. The encoder output enters the nodes only: $P=\binom{P_N}{0}$. With $\Pi_N,\Pi_E$ the projections onto the node and edge parts, $T=\Pi_N-\Pi_E$ satisfies $TAT=-A$. For $p=1$ and $M=1$, the \emph{flux} on link $\ell=(i\to j)$ is $r_\ell=E_\ell\,\tfrac12(X_i+X_j)$, a quadratic readout with $\Omega_{i,\ell}=\Omega_{j,\ell}=\Omega_{\ell,i}=\Omega_{\ell,j}=\tfrac14$ and zeros elsewhere (indices $\ell$ refer to the edge part).
+
+\section{Classical features cannot see direction}
+
+\begin{proposition}[Reversal invariance of second-order features]\label{prop:rev}
+Let $F$ be any of the following functions of $x$:
+\begin{enumerate}
+\item[(a)] the periodogram $|X_i(f)|^2$, $X_i(f)=\sum_t x_i(t)e^{-2\pi i ft/L}$, and the cross-periodogram modulus and real part;
+\item[(b)] Welch power and cross-spectral modulus and real part, with segments of length $s$ starting at $o_q=q\eta$, $q=0,\dots,Q-1$, where $(Q-1)\eta+s=L$, a symmetric taper $\omega(\tau)=\omega(s-1-\tau)$, and constant or linear detrending;
+\item[(c)] multitaper power with DPSS tapers;
+\item[(d)] the zero-lag sample covariance, and therefore every function of it, including Riemannian tangent-space features at a fixed reference point and CSP log-variances;
+\item[(e)] magnitude-squared coherence, $|$imaginary coherence$|$, WPLI and debiased WPLI$^2$ computed from the segments of (b).
+\end{enumerate}
+Then $F(\Rev x)=F(x)$. The imaginary part of every (cross-)periodogram changes sign. If $x_i(t)=\sum_r A_{ir}\cos(\omega_rt-\kappa_{ir}+\phi_r)$, then $(\Rev x)_i(t)=\sum_rA_{ir}\cos(\omega_rt+\kappa_{ir}+\phi'_r)$ with $\phi'_r=-\phi_r-\omega_r(L-1)$: every lag between electrodes changes sign, and a travelling wave becomes the same wave travelling the opposite way.
+\end{proposition}
+
+\begin{proof}
+(a) For real $x$, $\sum_tx_i(L-1-t)e^{-2\pi ift/L}=\sum_sx_i(s)e^{-2\pi if(L-1-s)/L}=e^{-2\pi if(L-1)/L}\,\overline{X_i(f)}$. Hence the transformed cross-periodogram is $\overline{X_i(f)}X_j(f)=\overline{X_i(f)\overline{X_j(f)}}$: modulus and real part are unchanged and the imaginary part changes sign.
+(b) Using $L-1=(Q-1)\eta+s-1$, segment $q$ of $\Rev x$ is $(\Rev x)(q\eta+\tau)=x((Q-1-q)\eta+s-1-\tau)$, the reversal of segment $Q-1-q$ of $x$. Reversal is an orthogonal permutation that maps constants to constants and linear functions to linear functions, so it commutes with least-squares detrending. A symmetric taper commutes with reversal. Apply (a) to each segment; the average over $q$ is invariant under the permutation $q\mapsto Q-1-q$.
+(c) DPSS tapers satisfy $\omega_k(L-1-t)=(-1)^k\omega_k(t)$ \cite{percival1993}, so $\omega_k\cdot\Rev x=(-1)^k\Rev(\omega_kx)$; apply (a).
+(d) $\sum_tx_i(L-1-t)x_j(L-1-t)=\sum_sx_i(s)x_j(s)$, and the channel means are invariant.
+(e) These quantities depend on segment cross-spectra only through $S_{ii}$, $|S_{ij}|$ and absolute values or products of pairs of imaginary parts, all of which are invariant by (b).
+For the waves: $\cos(\omega_r(L-1-t)-\kappa_{ir}+\phi_r)=\cos(\omega_rt+\kappa_{ir}-\phi_r-\omega_r(L-1))$ because cosine is even.
+\end{proof}
+
+\begin{corollary}[Chance level]\label{cor:chance}
+Let two classes of recordings satisfy $\Rev_\#\mathbb P_1=\mathbb P_0$ (class 0 is class 1 played backwards). For every score $s=g(F(x))$ with $F$ as in Proposition~\ref{prop:rev}, the score has the same distribution in both classes. Hence ROC-AUC $=1/2$, and every threshold rule has balanced accuracy $1/2$.
+\end{corollary}
+
+\begin{proof}
+$\mathbb P_0(s>t)=\mathbb P_1(g(F(\Rev x))>t)=\mathbb P_1(s>t)$ for all $t$. Thus TPR $=$ FPR at every threshold, giving balanced accuracy $\frac12(\mathrm{TPR}+1-\mathrm{FPR})=\frac12$, and AUC $=\Pr(s_1>s_0)+\frac12\Pr(s_1=s_0)=\frac12$ for independent $s_1,s_0$ with equal laws.
+\end{proof}
+
+\begin{remark}
+Proposition~\ref{prop:rev} is elementary. The imaginary part of coherency, introduced to discount zero-lag coupling from volume conduction \cite{nolte2004}, is exactly the part that carries the sign of the lags, and it is the only second-order quantity that reversal changes. What matters here is the consequence: band-power and Riemannian workload decoders cannot use propagation direction. Whether direction helps decode workload is an empirical question. Exactness requires a symmetric taper; SciPy's default Hann window is the periodic version and gives a relative error of about $2\times10^{-3}$.
+\end{remark}
+
+\section{When can a recurrent graph model see direction?}
+
+\begin{lemma}[Encoding a reversed recording]\label{lem:enc}
+Let $L=Ws$ and let a shared linear encoder produce $u_{w,i}=\sum_{\tau=0}^{s-1}c_\tau x_i(ws+\tau)$, $w=0,\dots,W-1$. Then the encoder output of $\Rev x$ is $u^{\Rev}_{w}=\tilde u_{W-1-w}$, where $\tilde u$ is the output of the encoder with reversed taps $\tilde c_\tau=c_{s-1-\tau}$ applied to $x$. If $x$ is stationary with spectral density $S_x$, then $u$ and $\tilde u$ have the same spectral density $S_u$, and the encoded reversed recording has spectral density $S_u^\top$.
+\end{lemma}
+
+\begin{proof}
+$(\Rev x)_i(ws+\tau)=x_i((W-1-w)s+(s-1-\tau))$; substitute $\tau'=s-1-\tau$. The encoder is filtering by one scalar filter, common to all channels, followed by downsampling by $s$. A common scalar filter with frequency response $C(\omega)$ multiplies the cross-spectral matrix by $|C(\omega)|^2$; downsampling gives $S_u(\nu)=\frac1s\sum_{q=0}^{s-1}|C(\omega_q)|^2S_x(\omega_q)$, $\omega_q=(\nu+2\pi q)/s$. Reversing the taps conjugates $C$ up to a unimodular factor, so $|\tilde C|=|C|$ and $S_{\tilde u}=S_u$. Reversal of a stationary sequence transposes its spectral density.
+\end{proof}
+
+\begin{theorem}[Direction kernel]\label{thm:kernel}
+Under \eqref{eq:rec}, let $u$ be stationary with spectral density $S$, and let $\bar r(S)=\mathbb E[z_w^\top\Omega z_w]$ in steady state. Then
+\[
+\bar r(S)=\frac1{2\pi}\int_{-\pi}^{\pi}\tr\big(H_P(\nu)S(\nu)\big)\,d\nu,
+\qquad
+\Delta:=\bar r(S)-\bar r(S^\top)=\frac1\pi\int_{-\pi}^{\pi}\ip{J(\nu)}{\operatorname{Im}S(\nu)}\,d\nu .
+\]
+\end{theorem}
+
+\begin{proof}
+Since $\rho(\lambda Q)<1$, $\sum_k\|(\lambda Q)^k\|<\infty$; with absolutely summable $R$ all series below converge absolutely and may be rearranged. $\mathbb E[z_wz_w^\top]=\sum_{k,l\ge0}(\lambda Q)^kPR(l-k)P^\top((\lambda Q)^l)^\top=\frac1{2\pi}\int G(\nu)PS(\nu)P^\top G(\nu)^{\mathsf H}d\nu$, using $R(\tau)=\frac1{2\pi}\int S(\nu)e^{i\nu\tau}d\nu$ and $\sum_k(\lambda Q)^ke^{-i\nu k}=G(\nu)$; $Q$ is real, so $\sum_l((\lambda Q)^l)^\top e^{i\nu l}=G(\nu)^{\mathsf H}$. Then $\bar r=\tr(\Omega\,\mathbb E[z_wz_w^\top])$ gives the first formula. For the second, $S-S^\top=S-\overline S=2i\operatorname{Im}S$ since $S$ is Hermitian. Write $H_P=\operatorname{Re}H_P+iJ$ with $\operatorname{Re}H_P$ symmetric. The trace of a symmetric matrix times an antisymmetric one vanishes, so $\tr(H_P\cdot2i\operatorname{Im}S)=-2\tr(J\operatorname{Im}S)=2\ip{J}{\operatorname{Im}S}$, the last step because $J$ and $\operatorname{Im}S$ are both antisymmetric.
+\end{proof}
+
+Lemma~\ref{lem:enc} and Theorem~\ref{thm:kernel} assume stationarity; EEG is only approximately stationary, which is why every prediction is also tested on real recordings. By Lemma~\ref{lem:enc}, $\Delta$ is the change in the readout when the recording is reversed, for a shared linear encoder. Direction enters only through $\operatorname{Im}S$, which carries the sign of the lags. $J\equiv0$ means the pair $(Q,\Omega)$ cannot see direction for any input. The integrand is even in $\nu$, because $J(-\nu)=-J(\nu)$ and $\operatorname{Im}S(-\nu)=-\operatorname{Im}S(\nu)$.
+
+\begin{corollary}[Two direction-blind pairs]\label{cor:blind}
+$J\equiv0$, and hence $\Delta=0$ for every input, in each of these cases:
+\begin{enumerate}
+\item[(i)] $Q=Q^\top$ and $\Omega Q=Q\Omega$; for example, diffusion $Q=S_{\mathcal G}$ (symmetric normalised adjacency) with readouts $I$, $I-S_{\mathcal G}$ or any polynomial in $S_{\mathcal G}$;
+\item[(ii)] the Dirac core with any $M$, $K$, $h>0$, node input, and $\Omega=\alpha\Pi_N+\beta\Pi_E$ (node energy, edge energy, total energy).
+\end{enumerate}
+\end{corollary}
+
+\begin{proof}
+(i) $Q$ and $\Omega$ are diagonalised by one real orthogonal $U$: $G=U\operatorname{diag}(g_k)U^\top$, $\Omega=U\operatorname{diag}(\omega_k)U^\top$, so $G^{\mathsf H}\Omega G=U\operatorname{diag}(|g_k|^2\omega_k)U^\top$ is real, and so is $P^\top G^{\mathsf H}\Omega GP$.
+(ii) $Q$ is orthogonal, so $G$ is normal. $TAT=-A$ gives $TQT=\operatorname{Cay}(-hA)=Q^{-1}=Q^\top$, hence $TGT=G^\top$ and $TG^{\mathsf H}T=\overline G$. Since $P=\Pi_NP$ and $\Pi_NT=T\Pi_N=\Pi_N$, it suffices to show that the node blocks of $G^{\mathsf H}G$ and $G^{\mathsf H}TG$ are real, because $\Omega=\frac{\alpha+\beta}2I+\frac{\alpha-\beta}2T$. First, $T(G^{\mathsf H}G)T=\overline GG^\top=\overline{GG^{\mathsf H}}=\overline{G^{\mathsf H}G}$ by normality, and $\Pi_NY\Pi_N=\Pi_NTYT\Pi_N$ for every $Y$. Second, $TG=G^\top T$ gives $G^{\mathsf H}TG=G^{\mathsf H}G^\top T$, whose node block equals that of $G^{\mathsf H}G^\top=\big(I-2\lambda\cos\nu\,Q^\top+\lambda^2(Q^\top)^2\big)^{-1}$, a real matrix.
+\end{proof}
+
+Both conditions are needed. A diffusion core with the combinatorial Laplacian as readout on an irregular graph, and the Dirac core with a general block-diagonal readout, both give $\Delta\neq0$. So whether a model sees direction is a property of the pair (propagator, readout), not of the propagator alone.
+
+\section{The Dirac flux is a local, signed direction meter}
+
+\begin{theorem}[Flux]\label{thm:flux}
+Take the Dirac core with $p=1$, $M=1$, $0<\lambda<1$, node input $P=\binom{I_n}{0}$ and link $\ell=(i\to j)$. Let
+\[
+w_e(\nu)=\frac{\lambda(\cos\nu-\lambda)}{2|1-\lambda e^{-i\nu}|^4},\qquad w_o(\nu)=\frac{\lambda\sin\nu}{|1-\lambda e^{-i\nu}|^4}.
+\]
+For every stationary input with spectral density $S$, as $h\to0$,
+\[
+\bar r_\ell=\frac{hk_\ell}{2\pi}\int_{-\pi}^{\pi}\Big[w_e(\nu)\big(S_{ii}(\nu)-S_{jj}(\nu)\big)+w_o(\nu)\operatorname{Im}S_{ij}(\nu)\Big]d\nu+O(h^2),
+\]
+\[
+\Delta_\ell=\bar r_\ell(S)-\bar r_\ell(S^\top)=\frac{2hk_\ell}{\pi}\int_0^{\pi}w_o(\nu)\operatorname{Im}S_{ij}(\nu)\,d\nu+O(h^2).
+\]
+\end{theorem}
+
+\begin{proof}
+For $h\|A\|<2$, $Q=I+hA+O(h^2)$. With $g=(1-\lambda e^{-i\nu})^{-1}$ and $c=\lambda e^{-i\nu}g$, $I-\lambda e^{-i\nu}Q=(1-\lambda e^{-i\nu})(I-chA+O(h^2))$, so $G=g(I+chA)+O(h^2)$ uniformly in $\nu$, because $|1-\lambda e^{-i\nu}|\ge1-\lambda>0$. Since $A^\top=-A$, $H=G^{\mathsf H}\Omega G=|g|^2\big[\Omega+h(c\,\Omega A-\bar c\,A\Omega)\big]+O(h^2)$. The node block of $\Omega$ is zero. With $C=\frac14|b_\ell|e_\ell^\top$ the node-edge block of $\Omega$, the node block of $\Omega A$ is $-CKB^\top$ and that of $A\Omega$ is $BKC^\top$. Let $X=CKB^\top=\frac{k_\ell}4|b_\ell|b_\ell^\top$, whose only nonzero entries are $X_{ii}=-\frac{k_\ell}4$, $X_{ij}=\frac{k_\ell}4$, $X_{ji}=-\frac{k_\ell}4$, $X_{jj}=\frac{k_\ell}4$. Then $H_P=-|g|^2h(cX+\bar cX^\top)+O(h^2)$, with entries $(H_P)_{ii}=\frac{|g|^2hk_\ell}{2}\operatorname{Re}c$, $(H_P)_{jj}=-\frac{|g|^2hk_\ell}{2}\operatorname{Re}c$, $(H_P)_{ij}=-\frac i2|g|^2hk_\ell\operatorname{Im}c$, $(H_P)_{ji}=\frac i2|g|^2hk_\ell\operatorname{Im}c$, and all other entries $O(h^2)$. Hence
+\[
+\tr(H_PS)=|g|^2hk_\ell\Big[\tfrac12\operatorname{Re}c\,(S_{ii}-S_{jj})+\tfrac i2\operatorname{Im}c\,(S_{ij}-S_{ji})\Big]+O(h^2),
+\]
+and $S_{ij}-S_{ji}=2i\operatorname{Im}S_{ij}$. Finally $|g|^2\operatorname{Re}c=\lambda(\cos\nu-\lambda)|1-\lambda e^{-i\nu}|^{-4}$ and $-|g|^2\operatorname{Im}c=\lambda\sin\nu\,|1-\lambda e^{-i\nu}|^{-4}$. Theorem~\ref{thm:kernel} gives $\bar r_\ell$. Replacing $S$ by $S^\top$ keeps $S_{ii},S_{jj}$ and negates $\operatorname{Im}S_{ij}$, which gives $\Delta_\ell$; the integrand $w_o\operatorname{Im}S_{ij}$ is even in $\nu$.
+\end{proof}
+
+\begin{remark}[Reading the theorem]
+\emph{Local}: to first order the flux on $\ell$ depends on the input only through the two endpoints. \emph{Signed}: $w_o>0$ on $(0,\pi)$, so $\Delta_\ell$ is a positively weighted integral of $\operatorname{Im}S_{ij}$. If electrode $j$ repeats $i$ after $d$ steps (activity travels along the orientation of $\ell$), then $\operatorname{Im}S_{ij}(\nu)=\sin(\nu d)S_{ii}(\nu)$, which is positive wherever $\nu d\in(0,\pi)$. The flux is thus a learned, frequency-weighted form of the imaginary cross-spectrum, the quantity used by lag-based connectivity measures \cite{nolte2004}. \emph{Scope}: the statement is first order in the step $h$. At $h=0.1$ the second-order term is of the same size, so locality must be measured in trained models rather than assumed.
+\end{remark}
+
+\begin{proposition}[Node-only models with standard readouts]\label{prop:node}
+(a) Let $Q=I_n\otimes Q_c$ (no coupling between electrodes; shared channel dynamics $Q_c\in\R^{p\times p}$ with $\rho(\lambda Q_c)<1$), $P=I_n\otimes q$ with $q\in\R^p$, and an endpoint-symmetric link readout $\Omega=\frac12(e_ie_j^\top+e_je_i^\top)\otimes\Gamma$ with $\Gamma$ symmetric. Then $J\equiv0$.
+(b) Let $p=1$, $Q=I+\varepsilon S_1$ with $S_1$ real symmetric, and $\Omega=\frac12(e_ie_j^\top+e_je_i^\top)$. Then, as $\varepsilon\to0$, $J(\nu)=\varepsilon|g|^2\operatorname{Im}(c)\,[\Omega,S_1]+O(\varepsilon^2)$, where $[\Omega,S_1]_{ab}=\frac12\big(\delta_{ai}(S_1)_{jb}+\delta_{aj}(S_1)_{ib}-(S_1)_{ai}\delta_{bj}-(S_1)_{aj}\delta_{bi}\big)$.
+\end{proposition}
+
+\begin{proof}
+(a) $G=I_n\otimes G_c$, so $H_P=\frac12(e_ie_j^\top+e_je_i^\top)\otimes\big((G_cq)^{\mathsf H}\Gamma(G_cq)\big)$, and the scalar factor is real because $\Gamma$ is real symmetric. (b) $G=g(I+c\varepsilon S_1)+O(\varepsilon^2)$ and $G^{\mathsf H}=\bar g(I+\bar c\varepsilon S_1)+O(\varepsilon^2)$, so $H=|g|^2\big[\Omega+\varepsilon(c\,\Omega S_1+\bar c\,S_1\Omega)\big]+O(\varepsilon^2)$, whose imaginary part is $\varepsilon|g|^2\operatorname{Im}(c)(\Omega S_1-S_1\Omega)+O(\varepsilon^2)$.
+\end{proof}
+
+Part (a): with no coupling, a standard node-only model is blind to direction whatever its channel dynamics. Part (b): with weak coupling, the statistic attached to link $(i,j)$ picks up the lags between $i$ and the neighbours of $j$, and between $j$ and the neighbours of $i$, so it is not local. A node-only model given an orientation-odd readout across two internal channels, such as $X_i^{(1)}X_j^{(2)}-X_j^{(1)}X_i^{(2)}$, does see direction. It is therefore included as a comparator: the Dirac core provides this signed link quantity natively, while a node-only model needs it engineered.
+
+\section{A test that flips direction and nothing else}
+
+\begin{proposition}[Direction-flip surrogates]\label{prop:flip}
+For a recording $x$ of even length $L$ with DFT $X_i(f)$, let $\psi(f)$, $0<f<L/2$, be independent and uniform on $(-\pi,\pi]$, set $\psi(0)=0$, $\psi(L/2)=0$ and $\psi(-f)=-\psi(f)$, and define
+\[
+x^{+}=\mathrm{IDFT}\big(X_i(f)e^{i\psi(f)}\big),\qquad x^{-}=\mathrm{IDFT}\big(\overline{X_i(f)}e^{i\psi(f)}\big).
+\]
+Both are real. They have the same periodogram at every electrode, the same cross-periodogram moduli and real parts, and opposite cross-periodogram imaginary parts. The law of each single channel is the same for $x^+$ and $x^-$.
+\end{proposition}
+
+\begin{proof}
+Hermitian symmetry is preserved because $\psi$ is odd. $|X_ie^{i\psi}|=|\overline{X_i}e^{i\psi}|$; the cross-periodograms are $X_i\overline{X_j}$ for $x^+$ and $\overline{X_i}X_j=\overline{X_i\overline{X_j}}$ for $x^-$, the common factor $e^{i\psi}$ cancelling. For one channel, write $X_i(f)=|X_i(f)|e^{i\theta_i(f)}$. Channel $i$ of $x^+$ has amplitudes $|X_i(f)|$ and phases $\theta_i(f)+\psi(f)$; channel $i$ of $x^-$ has the same amplitudes and phases $-\theta_i(f)+\psi(f)$. For fixed $\theta_i$, both phase vectors are independent and uniform over $0<f<L/2$, so the two channels have the same law.
+\end{proof}
+
+Evaluating a trained model on $x^+$ and on $x^-$ changes only the sign of the lags between electrodes. Every single-channel property, including waveform asymmetry, is identical in law. Both surrogates move the data away from the training distribution by the same amount, so the comparison is between $x^+$ and $x^-$, not against the original recording. A difference in accuracy between the two is therefore caused by direction. Plain time reversal also flips the time asymmetry within each channel, so it is reported only as a supplement.
+
+\begin{thebibliography}{9}
+\bibitem{nolte2004} G.~Nolte, O.~Bai, L.~Wheaton, Z.~Mari, S.~Vorbach and M.~Hallett, ``Identifying true brain interaction from EEG data using the imaginary part of coherency,'' \emph{Clinical Neurophysiology}, 115(10):2292--2307, 2004.
+\bibitem{percival1993} D.~B.~Percival and A.~T.~Walden, \emph{Spectral Analysis for Physical Applications}, Cambridge University Press, 1993.
+\end{thebibliography}
+\end{document}
