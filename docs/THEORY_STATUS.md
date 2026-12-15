@@ -49,3 +49,32 @@ What follows from it (all checked numerically):
 So direction sensitivity depends on the pairing of propagator and readout, not on Dirac
 versus diffusion. No honest theorem says the Dirac model sees direction where a temporal
 GCN cannot. Scripts: `explore_t2.py`, `explore_t2b.py`, `explore_t2c.py`.
+
+## Search for a Dirac-specific property (15 December 2026, later)
+
+Candidate found and checked: the Dirac edge state is a local, signed direction detector.
+
+Setting: Dirac recurrence z_w = lam Q z_{w-1} + P u_w, Q = Cayley(hA), node input only,
+single feature channel, plane-wave input with temporal frequency nu (radians per step)
+and lag delta_l = kappa_j - kappa_i across link l = (i -> j) with weight k_l.
+Readout: flux on link l, E_l (x_i + x_j)/2, time-averaged.
+
+Result (first order in h): forward minus reversed flux
+  D_l = 2 h k_l lam sin(nu) sin(delta_l) / |1 - lam e^{-i nu}|^4 + O(h^2).
+- Local: to first order it depends only on the lag across link l (changing every other
+  electrode's phase leaves D_l / h unchanged to 1e-7).
+- Signed: its sign is sign(sin nu * sin delta_l), i.e. the direction of travel across l.
+- Ratio to formula: 0.5045 (h = 1e-2), 0.500045 (1e-3), 0.500000 (1e-4) against the unhalved
+  expression, confirming the factor 2. At h = 0.1 the second-order term is of the same size,
+  so locality is a small-coupling statement; it must be measured in trained models.
+
+Contrast (checked):
+- Node-only recurrences with endpoint-symmetric (orientation-free) link readouts:
+  exactly blind at zero coupling (any number of channels; the time average contains
+  cos(delta) only), and at first order the direction kernel eps |g|^2 Im(c) [Om, S] is
+  NON-local: it changes when other electrodes' phases change.
+- Caveat: node-only models CAN detect direction locally if given an orientation-odd readout
+  across two internal timescales (x_i^1 x_j^2 - x_j^1 x_i^2): D = 2.83, not 0. So the Dirac
+  property is relative to standard orientation-free GNN readouts, and the fair comparator
+  is a temporal GCN with such an antisymmetric readout.
+Scripts: explore_dirac_unique.py, explore_node_antisym.py.
