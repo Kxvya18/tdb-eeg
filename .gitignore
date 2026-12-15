@@ -1,0 +1,7 @@
+data/
+results/
+checkpoints/
+*.pt
+__pycache__/
+.DS_Store
+._*
