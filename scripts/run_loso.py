@@ -78,6 +78,15 @@ def main():
     else:
         parts = list(range(1, config.COGBCI["n_participants"] + 1))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
+    import subprocess
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                                cwd=Path(__file__).resolve().parents[1]).stdout.strip()
+    except OSError:
+        commit = "unknown"
+    env = dict(commit=commit, torch=torch.__version__, numpy=np.__version__, python=sys.version.split()[0],
+               device=str(torch.cuda.get_device_name(0)) if device.type == "cuda" else "cpu")
     recs, filtered = load(args.dataset, args.data, parts)
     y = np.array([r.label for r in recs])
     groups = np.array([r.participant for r in recs])
@@ -102,7 +111,7 @@ def main():
             tr, te = groups != test_p, groups == test_p
             plus, minus, rev = direction_inputs(fd.x[te], groups[te], args.flip_draws)
             rec = dict(model=model_name, dataset=args.dataset, outer=test_p, recordings=[keys[i] for i in np.nonzero(te)[0]],
-                       y=y[te].tolist(), protocol="v1", seeds=seeds)
+                       y=y[te].tolist(), protocol="v1+A", seeds=seeds, environment=env)
             if kind in CLASSICAL:
                 C, table = training.select_classical(kind, filt, y, groups, train_ids, args.inner_folds)
                 feats = training.classical_features(kind, fd.x)
