@@ -30,8 +30,8 @@ def inner_folds(participants: list[int], k: int, seed: int) -> list[list[int]]:
 @dataclass
 class FoldData:
     """Filtered recordings scaled with statistics of `fit_on` participants only."""
-    x: np.ndarray            # (R, n, L) scaled
-    steps: np.ndarray        # (R, W, n, STEP) float32
+    x: np.ndarray            # (R, n, L) scaled, float32
+    steps: np.ndarray        # (R, W, n, STEP) float32, a zero-copy view of x
     y: np.ndarray
     groups: np.ndarray
     scaler: preprocessing.FoldScaler = field(repr=False)
@@ -39,8 +39,11 @@ class FoldData:
     @classmethod
     def build(cls, filtered: np.ndarray, y, groups, fit_on: list[int]) -> "FoldData":
         sc = preprocessing.FoldScaler().fit([filtered[r] for r in np.nonzero(np.isin(groups, fit_on))[0]])
-        x = np.stack([sc.transform(f) for f in filtered])
-        steps = np.stack([preprocessing.to_steps(r) for r in x]).astype(np.float32)
+        x = np.empty(filtered.shape, dtype=np.float32)
+        for i, f in enumerate(filtered):
+            x[i] = sc.transform(np.asarray(f, dtype=np.float64))
+        R, n, L = x.shape
+        steps = x.reshape(R, n, L // config.STEP, config.STEP).transpose(0, 2, 1, 3)
         return cls(x, steps, np.asarray(y), np.asarray(groups), sc)
 
 
@@ -54,7 +57,7 @@ def predict_neural(model, steps: np.ndarray, device, batch: int = 8) -> np.ndarr
     out = []
     with torch.no_grad():
         for i in range(0, len(steps), batch):
-            out.append(torch.sigmoid(model(torch.from_numpy(steps[i:i + batch]).to(device))).cpu().numpy())
+            out.append(torch.sigmoid(model(torch.from_numpy(np.ascontiguousarray(steps[i:i + batch])).to(device))).cpu().numpy())
     return np.concatenate(out)
 
 

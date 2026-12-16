@@ -78,15 +78,36 @@ class DiracCore(nn.Module):
         En = r2 - a * torch.einsum("nm,bnp,pq->bmq", self.BK, Xn, M)
         return Xn, En
 
-    def forward(self, u: Tensor, flux: bool = True) -> Tensor:
+    def dense_Q(self) -> Tensor:
+        """The Cayley rotation as one matrix on the state [vec_r(X), vec_r(E)]. Computed once per
+        forward pass; each step is then a single matrix multiply (same map as cayley_step)."""
+        a, n, m, p = self.h / 2, self.BK.shape[0], self.BK.shape[1], self.width
+        N = (n + m) * p
+        A = self.BK.new_zeros(N, N)
+        A[: n * p, n * p:] = torch.kron(self.BK, self.M)
+        A[n * p:, : n * p] = -torch.kron(self.BK.T, self.M.T)
+        I = torch.eye(N, device=A.device, dtype=A.dtype)
+        return torch.linalg.solve(I - a * A, I + a * A)
+
+    def forward(self, u: Tensor, flux: bool = True, dense: bool = True) -> Tensor:
         b, w, n, p = u.shape
-        chol = self._factor()
-        X = u.new_zeros(b, n, p)
-        E = u.new_zeros(b, self.BK.shape[1], p)
+        m = self.BK.shape[1]
+        if dense:
+            QT = self.lam * self.dense_Q().T
+            z = u.new_zeros(b, (n + m) * p)
+        else:
+            chol = self._factor()
+            X = u.new_zeros(b, n, p)
+            E = u.new_zeros(b, m, p)
         node_e = edge_e = fl = 0.0
         for t in range(w):
-            X, E = self.cayley_step(X, E, chol)
-            X, E = self.lam * X + u[:, t], self.lam * E
+            if dense:
+                z = z @ QT
+                z = torch.cat([z[:, : n * p] + u[:, t].reshape(b, n * p), z[:, n * p:]], dim=1)
+                X, E = z[:, : n * p].reshape(b, n, p), z[:, n * p:].reshape(b, m, p)
+            else:
+                X, E = self.cayley_step(X, E, chol)
+                X, E = self.lam * X + u[:, t], self.lam * E
             node_e = node_e + (X ** 2).sum(1)
             edge_e = edge_e + (E ** 2).sum(1)
             if flux:
@@ -117,10 +138,12 @@ class NodeCore(nn.Module):
     def forward(self, u: Tensor) -> Tensor:
         b, w, n, p = u.shape
         W = torch.matrix_exp(self.Z - self.Z.T)
-        X = u.new_zeros(b, n, p)
+        QT = self.lam * torch.kron(self.S, W).T          # vec_r(S X W^T) = (S kron W) vec_r(X)
+        z = u.new_zeros(b, n * p)
         node_e = dir_e = lk = 0.0
         for t in range(w):
-            X = self.lam * torch.einsum("nk,bkp,qp->bnq", self.S, X, W) + u[:, t]
+            z = z @ QT + u[:, t].reshape(b, n * p)
+            X = z.reshape(b, n, p)
             xi, xj = X[:, self.src], X[:, self.dst]
             node_e = node_e + (X ** 2).sum(1)
             dir_e = dir_e + ((xi - xj) ** 2).sum(1)

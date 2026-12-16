@@ -27,7 +27,21 @@ ALL_MODELS = CLASSICAL + models.NEURAL_MODELS + ("tdb_shuffled",)
 SHUFFLE_SEED = 20261215
 
 
+def cache_dir(dataset: str) -> Path:
+    return Path(__file__).resolve().parents[1] / "data" / "derived" / dataset
+
+
 def load(dataset: str, path: str, participants):
+    """Filtered recordings. Uses the shared float32 cache written by prepare_cache.py when present,
+    memory-mapped, so parallel workers share one copy."""
+    cdir = cache_dir(dataset)
+    if (cdir / "filtered.npy").exists():
+        meta = json.loads((cdir / "meta.json").read_text())
+        keep = [i for i, p in enumerate(meta["participant"]) if p in set(participants)]
+        filt = np.load(cdir / "filtered.npy", mmap_mode="r")
+        recs = [data.Recording(meta["participant"][i], meta["label"][i], meta["session"][i], None, meta["channels"])
+                for i in keep]
+        return recs, filt[keep] if len(keep) < len(meta["participant"]) else filt
     if dataset == "stew":
         recs = data.load_stew(path, participants)
         filt = [preprocessing.filter_recording(r.x) for r in recs]
@@ -68,6 +82,8 @@ def main():
     ap.add_argument("--flip-draws", type=int, default=20)
     ap.add_argument("--inner-folds", type=int, default=3)
     ap.add_argument("--max-epochs", type=int, default=config.MAX_EPOCHS, help="smoke tests only")
+    ap.add_argument("--worker", type=int, default=0)
+    ap.add_argument("--n-workers", type=int, default=1, help="outer folds are split round-robin over workers")
     args = ap.parse_args()
     config.MAX_EPOCHS = args.max_epochs
 
@@ -95,6 +111,8 @@ def main():
     perm = np.random.default_rng(SHUFFLE_SEED).permutation(g.n)
     seeds = [int(s) for s in args.seeds.split(",")]
     outer = [int(p) for p in args.outer.split(",")] if args.outer else parts
+    outer = outer[args.worker::args.n_workers]
+    torch.set_num_threads(max(1, int(__import__("os").environ.get("OMP_NUM_THREADS", "2"))))
     out_root = Path(args.out)
     print(f"{args.dataset}: {len(recs)} recordings, {len(parts)} participants, graph n={g.n} m={g.m}, device={device}", flush=True)
 

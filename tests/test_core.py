@@ -142,3 +142,29 @@ def test_models_run_end_to_end():
     for k in models.NEURAL_MODELS:
         out = models.build_model(k, STEW_G, 16)(x)
         assert out.shape == (2,) and torch.isfinite(out).all()
+
+
+def test_dense_dirac_step_equals_schur_solve():
+    torch.manual_seed(3)
+    core = models.DiracCore(STEW_G, 4, 0.25, 0.9).double()
+    with torch.no_grad():
+        core.M.copy_(torch.randn(4, 4, dtype=torch.float64))
+    u = torch.randn(3, 9, 14, 4, dtype=torch.float64)
+    assert torch.allclose(core(u, dense=True), core(u, dense=False), atol=1e-10)
+
+
+def test_node_core_dense_matches_einsum():
+    torch.manual_seed(4)
+    core = models.NodeCore(STEW_G, 4, 0.9, "anti").double()
+    with torch.no_grad():
+        core.Z.copy_(torch.randn(4, 4, dtype=torch.float64))
+    W = torch.matrix_exp(core.Z - core.Z.T)
+    u = torch.randn(2, 6, 14, 4, dtype=torch.float64)
+    X = torch.zeros(2, 14, 4, dtype=torch.float64)
+    for t in range(6):
+        X = 0.9 * torch.einsum("nk,bkp,qp->bnq", core.S, X, W) + u[:, t]
+    zd = torch.zeros(2, 56, dtype=torch.float64)
+    QT = 0.9 * torch.kron(core.S, W).T
+    for t in range(6):
+        zd = zd @ QT + u[:, t].reshape(2, 56)
+    assert torch.allclose(zd.reshape(2, 14, 4), X, atol=1e-12)

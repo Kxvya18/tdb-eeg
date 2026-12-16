@@ -36,6 +36,7 @@ class FoldScaler:
     """Per-channel z-scoring fitted on training recordings only, then clipping."""
 
     def fit(self, xs: list[np.ndarray]) -> "FoldScaler":
+        xs = [np.asarray(x, dtype=np.float64) for x in xs]
         n = sum(x.shape[1] for x in xs)
         s1 = sum(x.sum(axis=1) for x in xs)
         s2 = sum((x ** 2).sum(axis=1) for x in xs)
