@@ -40,6 +40,7 @@ def load_stew(stew_dir: str | Path, participants: list[int] | None = None) -> li
 
 # ---------------------------------------------------------------- COG-BCI (Hinss et al. 2023)
 COGBCI_CONDITIONS = {"MATBeasy": 0, "MATBdiff": 1}
+COGBCI_NBACK = {"zeroBACK": 0, "twoBACK": 1}
 _COGBCI_DROP = {"ECG1", "Cz"}   # ECG1 occupies the TP9 slot; Cz is absent for participants 1-9
 
 
@@ -56,7 +57,8 @@ def _read_eeglab_from_zip(zf, set_name: str) -> tuple[np.ndarray, list[str], flo
     return raw.reshape(pnts, nbchan).T.astype(np.float64), labels, srate   # EEGLAB stores column-major
 
 
-def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str] | None = None) -> list[Recording]:
+def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str] | None = None,
+                conditions: dict | None = None) -> list[Recording]:
     """MATB easy (label 0) and difficult (label 1) runs of every session, read directly from the
     downloaded zips (never extracted or modified). Channels are the 62 common EEG channels, in the
     order of participant 1's recording unless `channels` is given."""
@@ -65,7 +67,7 @@ def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str
     for p in participants:
         with zipfile.ZipFile(Path(zip_dir) / f"sub-{p:02d}.zip") as zf:
             names = zf.namelist()
-            for cond, label in COGBCI_CONDITIONS.items():
+            for cond, label in (conditions or COGBCI_CONDITIONS).items():
                 for set_name in sorted(n for n in names if n.endswith(f"/eeg/{cond}.set")):
                     session = int(set_name.split("/ses-S")[1].split("/")[0])
                     x, labels, srate = _read_eeglab_from_zip(zf, set_name)
@@ -76,4 +78,60 @@ def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str
                         raise ValueError(f"non-finite values in {set_name}")
                     out.append(Recording(p, label, session, x[idx], list(channels)))
                     out[-1].fs = srate
+    return out
+
+
+# ---------------------------------------------------------------- EDF (no extra dependency)
+def read_edf(path: str | Path) -> tuple[np.ndarray, list[str], float]:
+    """Minimal EDF reader (EDF specification, 16-bit samples). Returns physical values for the signals
+    that share the highest sampling rate, their labels and that rate."""
+    with open(path, "rb") as f:
+        head = f.read(256)
+        n_records, duration, ns = int(head[236:244]), float(head[244:252]), int(head[252:256])
+        h = f.read(ns * 256)
+        field = lambda off, size: [h[off + i * size: off + (i + 1) * size].decode("ascii").strip() for i in range(ns)]
+        o = 0
+        labels = field(o, 16); o += ns * 16
+        o += ns * 80 + ns * 8                         # transducer, physical dimension
+        pmin = np.array(field(o, 8), float); o += ns * 8
+        pmax = np.array(field(o, 8), float); o += ns * 8
+        dmin = np.array(field(o, 8), float); o += ns * 8
+        dmax = np.array(field(o, 8), float); o += ns * 8
+        o += ns * 80                                  # prefiltering
+        nsamp = np.array(field(o, 8), int)
+        raw = np.frombuffer(f.read(), dtype="<i2")
+    rec = nsamp.sum()
+    n_records = raw.size // rec if n_records < 0 else n_records
+    raw = raw[: n_records * rec].reshape(n_records, rec)
+    keep = np.nonzero(nsamp == nsamp.max())[0]
+    starts = np.concatenate([[0], np.cumsum(nsamp)[:-1]])
+    x = np.stack([raw[:, starts[k]:starts[k] + nsamp[k]].ravel() for k in keep]).astype(np.float64)
+    gain = (pmax[keep] - pmin[keep]) / (dmax[keep] - dmin[keep])
+    x = (x - dmin[keep, None]) * gain[:, None] + pmin[keep, None]
+    return x, [labels[k] for k in keep], nsamp.max() / duration
+
+
+# ---------------------------------------------------------------- EEG During Mental Arithmetic (Zyma 2019)
+def _eegmat_name(label: str) -> str | None:
+    """'EEG Fp1' -> 'Fp1'; non-EEG signals (EKG, references) -> None."""
+    parts = label.split()
+    if len(parts) != 2 or parts[0].upper() != "EEG":
+        return None
+    name = parts[1].split("-")[0]
+    return {"FP1": "Fp1", "FP2": "Fp2", "FZ": "Fz", "CZ": "Cz", "PZ": "Pz"}.get(name.upper(), name)
+
+
+def load_eegmat(edf_dir: str | Path, participants: list[int]) -> list[Recording]:
+    """SubjectXX_1.edf = rest before the task (label 0), SubjectXX_2.edf = serial subtraction (label 1).
+    Participants are numbered 0-35 in the files; here 1-36 (file number + 1)."""
+    out = []
+    for p in participants:
+        for suffix, label in (("1", 0), ("2", 1)):
+            x, labels, fs = read_edf(Path(edf_dir) / f"Subject{p - 1:02d}_{suffix}.edf")
+            idx = [i for i, l in enumerate(labels) if _eegmat_name(l)]
+            r = Recording(p, label, 0, x[idx], [_eegmat_name(labels[i]) for i in idx])
+            r.fs = fs
+            if not np.isfinite(r.x).all():
+                raise ValueError(f"non-finite values in Subject{p - 1:02d}_{suffix}")
+            out.append(r)
     return out

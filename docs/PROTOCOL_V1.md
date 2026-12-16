@@ -175,3 +175,34 @@ seen, so everything below is exploratory on STEW and confirmatory on the other d
 6. **Primary and secondary results.** Primary: H1, H2 and the positive control (2a) on each
    confirmatory dataset. Everything else is secondary and labelled as such. Holm correction within
    each family of comparisons, as before.
+
+## Amendment D (16 December 2026, before any file of the new datasets was opened)
+
+**Five independent datasets.** Confirmatory, beside COG-BCI and the mental-arithmetic data:
+- **Wang 2022** (OpenNeuro ds004148; 60 participants x 3 sessions; 64-channel Brain Products,
+  reduced to the channels common to all recordings; tasks performed with eyes closed). Two
+  contrasts: eyes-closed rest (0) vs serial subtraction (1), which has a fixed order; and music (0)
+  vs serial subtraction (1), whose order was counterbalanced by design.
+- **Shin 2018** (TU Berlin; 26 participants; n-back in interleaved blocks). Contrast: 0-back (0) vs
+  2-back (1). The unit is one task block, so each participant contributes many blocks of both kinds.
+- COG-BCI N-back: zeroBACK (0) vs twoBACK (1), every session.
+The order-controlled contrasts (COG-BCI, Wang music vs subtraction, Shin) are reported next to the
+fixed-order ones, so any effect of recording order is visible.
+
+**Recording length.** For each dataset, one rule fixed before looking at any signal: the central
+K x 3 s of every recording, where K is the largest number of whole 3-s steps that every recording of
+that dataset contains, read from the file headers only. All lengths are multiples of 128 samples,
+so the Welch segments of the band-power baseline tile exactly.
+
+**Density curve (secondary).** On COG-BCI MATB and Wang subtraction vs music: the same analysis on
+electrode subsets of 32 and 19 electrodes (chosen by farthest-point sampling on the standard
+positions, which does not use any signal), and on the 14 STEW electrode positions. Models: band power,
+TDB-EEG, hybrid, hybrid-blind, engineered GCN. Question: does the direction effect grow with density?
+
+**Mechanism readings (secondary, inference only, no extra training).**
+1. Band-resolved flip test: flip the inter-electrode lag sign only inside one band (theta, alpha,
+   beta) to see which band carries any direction effect.
+2. Measured travelling-wave direction: a front-to-back index per recording from the imaginary
+   cross-spectrum along the anterior-posterior links, compared between conditions (paired, by
+   participant). This tests the published report of more forward alpha waves under load.
+3. Per-link flux maps of the trained TDB-EEG models.
