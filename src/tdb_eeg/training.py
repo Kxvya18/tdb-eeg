@@ -62,12 +62,12 @@ def predict_neural(model, steps: np.ndarray, device, batch: int = 8) -> np.ndarr
 
 
 def fit_neural(kind: str, graph: SensorGraph, cfg: dict, tr_steps, tr_y, seed: int, device,
-               va_steps=None, va_y=None, epochs: int | None = None):
+               va_steps=None, va_y=None, epochs: int | None = None, core: dict | None = None):
     """Train one model. With a validation set: early stopping on (balanced accuracy, AUC, -Brier).
     Without one: train for exactly `epochs` epochs."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    model = models.build_model(kind, graph, cfg["width"], **CORE_FIXED).to(device)
+    model = models.build_model(kind, graph, cfg["width"], **(core or CORE_FIXED)).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=config.WEIGHT_DECAY)
     lossf = torch.nn.BCEWithLogitsLoss()
     W = tr_steps.shape[1]
@@ -100,7 +100,7 @@ def fit_neural(kind: str, graph: SensorGraph, cfg: dict, tr_steps, tr_y, seed: i
     return model, best_epoch, best_key
 
 
-def select_neural(kind, graph, filtered, y, groups, train_ids, device, k_inner=3) -> tuple[dict, int, list]:
+def select_neural(kind, graph, filtered, y, groups, train_ids, device, k_inner=3, core=None) -> tuple[dict, int, list]:
     """Pick the configuration with the best mean inner-validation balanced accuracy (ties: AUC);
     the final epoch count is the median of that configuration's inner best epochs."""
     folds = inner_folds(train_ids, k_inner, config.SELECTION_SEED)
@@ -112,7 +112,7 @@ def select_neural(kind, graph, filtered, y, groups, train_ids, device, k_inner=3
             fd = FoldData.build(filtered, y, groups, tr_ids)
             tr, va = np.isin(groups, tr_ids), np.isin(groups, va_ids)
             _, ep, key = fit_neural(kind, graph, cfg, fd.steps[tr], fd.y[tr], config.SELECTION_SEED, device,
-                                    fd.steps[va], fd.y[va])
+                                    fd.steps[va], fd.y[va], core=core)
             keys.append(key[:2])
             eps.append(ep)
         table.append((tuple(np.nanmean(np.array(keys), axis=0)), cfg, int(np.median(eps)), keys))
@@ -121,11 +121,9 @@ def select_neural(kind, graph, filtered, y, groups, train_ids, device, k_inner=3
 
 
 def classical_features(kind: str, x: np.ndarray) -> np.ndarray:
-    if kind == "bandpower":
-        return np.stack([features.bandpower(r) for r in x])
-    if kind == "riemann":
-        return np.stack([features.covariance(r) for r in x])
-    raise ValueError(kind)
+    fun = {"bandpower": features.bandpower, "riemann": features.covariance,
+           "bandpower_mid": features.bandpower_mid, "qc": features.qc}[kind]
+    return np.stack([fun(np.asarray(r, dtype=np.float64)) for r in x])
 
 
 class ClassicalModel:

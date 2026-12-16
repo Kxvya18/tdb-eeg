@@ -143,3 +143,35 @@ Test: hybrid minus hybrid-blind and hybrid minus band power (paired, Holm over t
 direction-flip test and the flux check on the hybrid. Because the models were added after STEW
 results were seen, **their STEW results are exploratory; COG-BCI is the confirmatory test.**
 Everything else in the protocol is unchanged, and the original hypotheses are still reported in full.
+
+## Amendment C (16 December 2026, before any COG-BCI result, before any new dataset is opened)
+
+Purpose: turn the study into one whose conclusions hold whichever way the results go. STEW has been
+seen, so everything below is exploratory on STEW and confirmatory on the other data.
+
+1. **More data, declared in advance.** Confirmatory datasets: COG-BCI MATB easy vs difficult
+   (unchanged); COG-BCI N-back 0-back vs 2-back, a second paradigm in the same download; and
+   EEG During Mental Arithmetic (Zyma et al. 2019, PhysioNet, PDDL licence; about 20 channels;
+   rest vs serial subtraction; ICA-cleaned by the authors). STEW is exploratory.
+2. **Positive control: can the models see direction in real EEG at all?** Two levels, so a failure is
+   interpretable:
+   (a) capability: within each participant, tell x+ from x- across independent surrogate draws
+       (train on some draws, test on others). This tests whether a model can read inter-electrode
+       lag signs from real EEG at all;
+   (b) consistency: the same task with leave-one-participant-out, which also requires a propagation
+       direction shared across people.
+   Band power and Riemannian features are at chance by Propositions 1 and 3; this is checked.
+3. **Equivalence tests with margins fixed now.** A null claim is made only if the 90% bootstrap
+   interval lies inside the margin (two one-sided tests at 5%): +/-0.02 balanced accuracy for the
+   direction-flip effect, for hybrid minus hybrid-blind, and for TDB-EEG minus TDB-EEG energy-only.
+   Otherwise a non-significant result is reported as inconclusive.
+4. **Sensitivity.** TDB-EEG with step h in {0.05, 1.0} besides 0.25 (Theorem 2 is a small-h
+   statement). Common-average re-referencing for band power and TDB-EEG, because lag estimates depend
+   on the reference. Both on every confirmatory dataset.
+5. **Artefact and order checks.** An artefact-only model (log SD, log peak-to-peak, drift) and band power
+   without delta and gamma. Where the condition order is fixed (rest before task in STEW and the
+   mental-arithmetic data), this is stated as a limitation, and the drift feature is reported on its own.
+   For COG-BCI the documented task order is checked and used.
+6. **Primary and secondary results.** Primary: H1, H2 and the positive control (2a) on each
+   confirmatory dataset. Everything else is secondary and labelled as such. Holm correction within
+   each family of comparisons, as before.

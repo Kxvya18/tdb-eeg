@@ -22,26 +22,32 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tdb_eeg import config, data, graph, mechanism, models, preprocessing, surrogates, training  # noqa: E402
 
-CLASSICAL = ("bandpower", "riemann")
-ALL_MODELS = CLASSICAL + models.NEURAL_MODELS + ("tdb_shuffled",)
+CLASSICAL = ("bandpower", "riemann", "bandpower_mid", "qc")
+# amendment C: TDB-EEG with other step sizes h (sensitivity); everything else as in CORE_FIXED
+H_VARIANTS = {"tdb_h005": 0.05, "tdb_h100": 1.0}
+ALL_MODELS = CLASSICAL + models.NEURAL_MODELS + ("tdb_shuffled",) + tuple(H_VARIANTS)
 SHUFFLE_SEED = 20261215
 
 
-def cache_dir(dataset: str) -> Path:
-    return Path(__file__).resolve().parents[1] / "data" / "derived" / dataset
+def cache_dir(dataset: str, task: str = "workload") -> Path:
+    name = dataset if task == "workload" else f"{dataset}_{task}"
+    return Path(__file__).resolve().parents[1] / "data" / "derived" / name
 
 
-def load(dataset: str, path: str, participants):
+def load(dataset: str, path: str, participants, task: str = "workload"):
     """Filtered recordings. Uses the shared float32 cache written by prepare_cache.py when present,
     memory-mapped, so parallel workers share one copy."""
-    cdir = cache_dir(dataset)
+    cdir = cache_dir(dataset, task)
     if (cdir / "filtered.npy").exists():
         meta = json.loads((cdir / "meta.json").read_text())
         keep = [i for i, p in enumerate(meta["participant"]) if p in set(participants)]
         filt = np.load(cdir / "filtered.npy", mmap_mode="r")
-        recs = [data.Recording(meta["participant"][i], meta["label"][i], meta["session"][i], None, meta["channels"])
-                for i in keep]
+        names = meta.get("name")
+        recs = [data.Recording(meta["participant"][i], meta["label"][i], meta["session"][i], None, meta["channels"],
+                               names[i] if names else None) for i in keep]
         return recs, filt[keep] if len(keep) < len(meta["participant"]) else filt
+    if task != "workload":
+        raise FileNotFoundError(f"run prepare_cache.py --task {task} first ({cdir})")
     if dataset == "stew":
         recs = data.load_stew(path, participants)
         filt = [preprocessing.filter_recording(r.x) for r in recs]
@@ -73,6 +79,8 @@ def direction_inputs(x_test: np.ndarray, groups_test: np.ndarray, n_draws: int):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", choices=["stew", "cogbci"], required=True)
+    ap.add_argument("--task", choices=["workload", "direction"], default="workload",
+                    help="direction = amendment C positive control: tell x+ from x- (labels 1 / 0)")
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--models", default=",".join(ALL_MODELS))
@@ -103,7 +111,7 @@ def main():
         commit = "unknown"
     env = dict(commit=commit, torch=torch.__version__, numpy=np.__version__, python=sys.version.split()[0],
                device=str(torch.cuda.get_device_name(0)) if device.type == "cuda" else "cpu")
-    recs, filtered = load(args.dataset, args.data, parts)
+    recs, filtered = load(args.dataset, args.data, parts, args.task)
     y = np.array([r.label for r in recs])
     groups = np.array([r.participant for r in recs])
     keys = [r.key for r in recs]
@@ -124,12 +132,13 @@ def main():
             t0 = time.time()
             train_ids = [p for p in parts if p != test_p]
             filt = filtered[:, perm] if model_name == "tdb_shuffled" else filtered
-            kind = "tdb" if model_name == "tdb_shuffled" else model_name
+            kind = "tdb" if model_name in ("tdb_shuffled",) + tuple(H_VARIANTS) else model_name
+            core = dict(training.CORE_FIXED, h=H_VARIANTS[model_name]) if model_name in H_VARIANTS else dict(training.CORE_FIXED)
             fd = training.FoldData.build(filt, y, groups, train_ids)
             tr, te = groups != test_p, groups == test_p
             plus, minus, rev = direction_inputs(fd.x[te], groups[te], args.flip_draws)
             rec = dict(model=model_name, dataset=args.dataset, outer=test_p, recordings=[keys[i] for i in np.nonzero(te)[0]],
-                       y=y[te].tolist(), protocol="v1+A", seeds=seeds, environment=env)
+                       y=y[te].tolist(), protocol="v1+A+B+C", task=args.task, seeds=seeds, environment=env)
             if kind in CLASSICAL:
                 C, table = training.select_classical(kind, filt, y, groups, train_ids, args.inner_folds)
                 feats = training.classical_features(kind, fd.x)
@@ -139,22 +148,22 @@ def main():
                            p_orig=[pr(fd.x[te])], p_plus=[[pr(a) for a in plus]], p_minus=[[pr(b) for b in minus]],
                            p_rev=[pr(rev)])
             else:
-                cfg, epochs, table = training.select_neural(kind, g, filt, y, groups, train_ids, device, args.inner_folds)
+                cfg, epochs, table = training.select_neural(kind, g, filt, y, groups, train_ids, device, args.inner_folds, core)
                 steps = lambda xs: np.stack([preprocessing.to_steps(r) for r in xs]).astype(np.float32)
                 po, pp, pm, prv, fx = [], [], [], [], []
                 for s in seeds:
-                    m, _, _ = training.fit_neural(kind, g, cfg, fd.steps[tr], y[tr], s, device, epochs=epochs)
+                    m, _, _ = training.fit_neural(kind, g, cfg, fd.steps[tr], y[tr], s, device, epochs=epochs, core=core)
                     pred = lambda xs: training.predict_neural(m, steps(xs), device).tolist()
                     po.append(pred(fd.x[te]))
                     pp.append([pred(a) for a in plus])
                     pm.append([pred(b) for b in minus])
                     prv.append(pred(rev))
-                    if kind in ("tdb", "hybrid"):   # H3 flux check on the first surrogate draw
+                    if kind in ("tdb", "hybrid") and plus:   # H3 flux check on the first surrogate draw
                         o, q = mechanism.flux_and_prediction(m, steps(plus[0]), steps(minus[0]), device)
                         fx.append(dict(observed=o.tolist(), predicted=q.tolist()))
-                rec.update(selected=dict(cfg, epochs=epochs, **training.CORE_FIXED),
+                rec.update(selected=dict(cfg, epochs=epochs, **core),
                            selection_table=[[c, list(k), kk] for c, k, kk in table],
-                           n_parameters=models.n_parameters(models.build_model(kind, g, cfg["width"], **training.CORE_FIXED)),
+                           n_parameters=models.n_parameters(models.build_model(kind, g, cfg["width"], **core)),
                            p_orig=po, p_plus=pp, p_minus=pm, p_rev=prv, flux=fx)
             rec["seconds"] = round(time.time() - t0, 1)
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -57,3 +57,19 @@ class TangentSpace:
     def transform(self, covs: np.ndarray) -> np.ndarray:
         r = self.ref_isqrt_
         return np.stack([_eig_fun(r @ c @ r, np.log)[self.iu_] * self.coef_ for c in covs])
+
+
+def bandpower_mid(x: np.ndarray) -> np.ndarray:
+    """Band power without the delta and gamma bands, the bands most exposed to eye and muscle
+    artefacts (amendment C artefact check)."""
+    f = bandpower(x).reshape(x.shape[0], len(config.BANDS))
+    keep = [i for i, b in enumerate(config.BANDS) if b in ("theta", "alpha", "beta")]
+    return f[:, keep].ravel()
+
+
+def qc(x: np.ndarray) -> np.ndarray:
+    """Artefact-only features per channel: log standard deviation, log peak-to-peak amplitude and the
+    late-minus-early change in log power (drift). Contain no spectral-band information."""
+    half = x.shape[1] // 2
+    drift = np.log(x[:, half:].var(axis=1) + 1e-12) - np.log(x[:, :half].var(axis=1) + 1e-12)
+    return np.concatenate([np.log(x.std(axis=1) + 1e-12), np.log(np.ptp(x, axis=1) + 1e-12), drift])

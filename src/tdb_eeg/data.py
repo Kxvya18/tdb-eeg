@@ -16,10 +16,11 @@ class Recording:
     session: int
     x: np.ndarray           # (n_channels, n_samples), float64
     channels: list[str]
+    name: str | None = None
 
     @property
     def key(self) -> str:
-        return f"p{self.participant:02d}_s{self.session}_y{self.label}"
+        return self.name or f"p{self.participant:02d}_s{self.session}_y{self.label}"
 
 
 def load_stew(stew_dir: str | Path, participants: list[int] | None = None) -> list[Recording]:
