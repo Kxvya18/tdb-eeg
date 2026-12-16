@@ -149,7 +149,7 @@ def main():
                     pp.append([pred(a) for a in plus])
                     pm.append([pred(b) for b in minus])
                     prv.append(pred(rev))
-                    if kind == "tdb":   # H3 flux check on the first surrogate draw
+                    if kind in ("tdb", "hybrid"):   # H3 flux check on the first surrogate draw
                         o, q = mechanism.flux_and_prediction(m, steps(plus[0]), steps(minus[0]), device)
                         fx.append(dict(observed=o.tolist(), predicted=q.tolist()))
                 rec.update(selected=dict(cfg, epochs=epochs, **training.CORE_FIXED),

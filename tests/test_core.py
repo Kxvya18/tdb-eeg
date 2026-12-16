@@ -168,3 +168,18 @@ def test_node_core_dense_matches_einsum():
     for t in range(6):
         zd = zd @ QT + u[:, t].reshape(2, 56)
     assert torch.allclose(zd.reshape(2, 14, 4), X, atol=1e-12)
+
+
+def test_in_model_bandpower_is_reversal_invariant():   # Proposition 1(b) inside the hybrid
+    torch.manual_seed(5)
+    bp = models.BandPower(config.STEP, config.FS, config.BANDS).double()
+    x = torch.randn(2, 10, 14, config.STEP, dtype=torch.float64).cumsum(-1)
+    xr = torch.flip(x, dims=(1, 3))                    # reverse the whole recording: step order and samples
+    assert torch.allclose(bp(x), bp(xr), atol=1e-10)
+
+
+def test_hybrid_models_run_and_blind_control_differs_only_in_flux():
+    x = torch.randn(2, 5, 14, config.STEP)
+    h, hb = models.build_model("hybrid", STEW_G, 16), models.build_model("hybrid_blind", STEW_G, 16)
+    assert h(x).shape == (2,) and hb(x).shape == (2,)
+    assert models.n_parameters(h) - models.n_parameters(hb) == STEW_G.m * 16 * 34   # per flux feature: 2 LayerNorm + 32 Linear weights

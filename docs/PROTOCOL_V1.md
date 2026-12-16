@@ -127,3 +127,19 @@ Implementation details fixed while writing the code; none were informed by data.
 8. **H3 flux check.** First surrogate draw of every test recording, every seed. The statistic is the
    pooled sign agreement between the observed flux change and the Theorem 2 prediction. The null
    permutes link labels within each recording, and H3 holds if p < 0.05.
+
+## Amendment B (16 December 2026, after seeing interim STEW results, before any COG-BCI run)
+
+Interim STEW results (TDB-EEG 46 of 48 folds) showed band power as the strongest model and almost no
+effect of the direction-flip test. This motivated one question the protocol did not test: does
+direction add information on top of band power? Two models are added:
+
+- **Hybrid**: band power (computed inside the model from the same input: 3-s steps, symmetric Hann
+  window, which tiles the input exactly) plus the full TDB-EEG core with flux readouts; separate
+  normalisation of the two feature groups, one MLP head. Direction-aware.
+- **Hybrid-blind**: identical but without flux readouts. Direction-blind (control).
+
+Test: hybrid minus hybrid-blind and hybrid minus band power (paired, Holm over the two), plus the
+direction-flip test and the flux check on the hybrid. Because the models were added after STEW
+results were seen, **their STEW results are exploratory; COG-BCI is the confirmatory test.**
+Everything else in the protocol is unchanged, and the original hypotheses are still reported in full.

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tdb_eeg import evaluation as ev, mechanism  # noqa: E402
 
 BLIND = ["bandpower", "riemann", "graph_free", "temporal_gcn"]
-AWARE = ["tdb", "temporal_gcn_anti"]
+AWARE = ["tdb", "temporal_gcn_anti", "hybrid"]
 ABLATIONS = ["tdb_energy_only", "tdb_shuffled"]
 
 
@@ -111,8 +111,19 @@ def main():
         for k in comps:
             comps[k]["p_holm"] = adj[k]
         report["H1"][aw] = comps
-    if "tdb" in models and models["tdb"]["flux"]:
-        report["H3"]["tdb"] = flux_agreement(models["tdb"]["flux"], n_perm=2000)
+    if "hybrid" in models and "hybrid_blind" in models:      # amendment B: does direction add to band power?
+        comps = {}
+        for ref in ("hybrid_blind", "bandpower"):
+            y, pa, pb, g = aligned(models["hybrid"], models[ref])
+            comps[ref] = ev.paired_difference(y, pa, pb, g, n_boot=a.n_boot) | {"n_recordings": int(len(y))}
+        adj = ev.holm({k: v["p_value"] for k, v in comps.items()})
+        for k in comps:
+            comps[k]["p_holm"] = adj[k]
+        report["H1"]["hybrid_vs_controls"] = comps
+        report["H1"].pop("hybrid", None)
+    for k in ("tdb", "hybrid"):
+        if k in models and models[k]["flux"]:
+            report["H3"][k] = flux_agreement(models[k]["flux"], n_perm=2000)
     Path(a.out).write_text(json.dumps(report, indent=1))
 
     print(f"{'model':22s} {'folds':>5s} {'bal.acc [95% CI]':>24s} {'AUC [95% CI]':>24s} {'flip: acc(+)-acc(-) [CI]':>30s} {'|dp| flip':>9s} {'rev dAcc':>8s}")

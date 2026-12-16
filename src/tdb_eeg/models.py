@@ -151,6 +151,57 @@ class NodeCore(nn.Module):
         return torch.cat([node_e / w, dir_e / w, (lk / w).flatten(1)], dim=1)
 
 
+class BandPower(nn.Module):
+    """Log band power per channel inside the model, from the same input the core sees: periodogram of
+    each 3-s step with a symmetric Hann window, averaged over steps (Welch with segments that tile the
+    input exactly, so Proposition 1(b) holds: invariant under time reversal). No parameters."""
+
+    def __init__(self, step: int, fs: float, bands: dict):
+        super().__init__()
+        win = torch.hann_window(step, periodic=False)
+        self.register_buffer("win", win / win.norm())
+        f = torch.fft.rfftfreq(step, d=1.0 / fs)
+        masks = torch.stack([((f >= lo) & (f < hi)).float() for lo, hi in bands.values()])
+        self.register_buffer("masks", masks / masks.sum(1, keepdim=True))   # (bands, freqs)
+
+    def forward(self, x: Tensor) -> Tensor:
+        b, w, n, s = x.shape
+        xc = x - x.mean(-1, keepdim=True)
+        psd = torch.fft.rfft(xc * self.win, dim=-1).abs().pow(2).mean(1)      # (b, n, freqs)
+        return torch.log(psd @ self.masks.T + 1e-8).flatten(1)               # (b, n * bands)
+
+
+class HybridHead(nn.Module):
+    """Separate normalisation of the core's features and of the band powers, then one MLP."""
+
+    def __init__(self, n_core: int, n_band: int, hidden: int = 32, dropout: float = 0.25):
+        super().__init__()
+        self.ln_core, self.ln_band = nn.LayerNorm(n_core), nn.LayerNorm(n_band)
+        self.net = nn.Sequential(nn.Linear(n_core + n_band, hidden), nn.ELU(), nn.Dropout(dropout), nn.Linear(hidden, 1))
+
+    def forward(self, core_f: Tensor, band_f: Tensor) -> Tensor:
+        return self.net(torch.cat([self.ln_core(core_f), self.ln_band(band_f)], dim=1)).squeeze(-1)
+
+
+class HybridModel(nn.Module):
+    """Band power + TDB-EEG core (amendment B). flux=False gives the direction-blind control."""
+
+    def __init__(self, graph: SensorGraph, width: int, h: float, lam: float, flux: bool):
+        super().__init__()
+        from . import config
+        self.encoder, self.core, self.flux = ChannelEncoder(width), DiracCore(graph, width, h, lam), flux
+        self.bandpower = BandPower(config.STEP, config.FS, config.BANDS)
+        n_core = 2 * width + (graph.m * width if flux else 0)
+        self.head = HybridHead(n_core, graph.n * len(config.BANDS))
+        self.kind = "hybrid" if flux else "hybrid_blind"
+
+    def features(self, x: Tensor) -> Tensor:
+        return self.core(self.encoder(x), flux=self.flux)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.head(self.features(x), self.bandpower(x))
+
+
 class SequenceModel(nn.Module):
     def __init__(self, encoder: ChannelEncoder, core: nn.Module | None, n_features: int, kind: str):
         super().__init__()
@@ -169,8 +220,8 @@ class SequenceModel(nn.Module):
         return self.head(self.features(x))
 
 
-NEURAL_MODELS = ("graph_free", "temporal_gcn", "temporal_gcn_anti", "tdb", "tdb_energy_only")
-DIRECTION_AWARE = {"tdb", "temporal_gcn_anti"}
+NEURAL_MODELS = ("graph_free", "temporal_gcn", "temporal_gcn_anti", "tdb", "tdb_energy_only", "hybrid", "hybrid_blind")
+DIRECTION_AWARE = {"tdb", "temporal_gcn_anti", "hybrid"}
 
 
 def build_model(kind: str, graph: SensorGraph, width: int, h: float = 0.1, lam: float = 0.9) -> SequenceModel:
@@ -185,6 +236,8 @@ def build_model(kind: str, graph: SensorGraph, width: int, h: float = 0.1, lam: 
         return SequenceModel(enc, DiracCore(graph, p, h, lam), 2 * p + m * p, kind)
     if kind == "tdb_energy_only":
         return SequenceModel(enc, DiracCore(graph, p, h, lam), 2 * p, kind)
+    if kind in ("hybrid", "hybrid_blind"):
+        return HybridModel(graph, p, h, lam, flux=kind == "hybrid")
     raise ValueError(kind)
 
 
