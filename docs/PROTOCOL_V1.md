@@ -206,3 +206,17 @@ TDB-EEG, hybrid, hybrid-blind, engineered GCN. Question: does the direction effe
    cross-spectrum along the anterior-posterior links, compared between conditions (paired, by
    participant). This tests the published report of more forward alpha waves under load.
 3. Per-link flux maps of the trained TDB-EEG models.
+
+## Amendment E (16 December 2026, compute plan, before any result of the analyses it concerns)
+
+Running every model on every dataset and variant with full selection would take weeks on one GPU.
+- **Primary analyses keep full rigour** (inner selection, 5 seeds): on every confirmatory dataset,
+  band power, Riemannian, graph-free, temporal GCN, engineered GCN, TDB-EEG, TDB-EEG energy-only,
+  TDB-EEG shuffled, hybrid, hybrid-blind, artefact-only and mid-band; and the positive control
+  (direction variant) for band power, Riemannian, graph-free, temporal GCN, engineered GCN, TDB-EEG and hybrid.
+- **Secondary analyses** (step-size sensitivity, common-average reference, density curve) reuse the
+  configuration and epoch count that the primary run selected for the same model and outer fold
+  (the h variants reuse TDB-EEG's), and use 3 seeds (1729, 2718, 31415). This removes repeated
+  selection, not any test data protection: selection was already done on training participants only.
+- The within-participant capability test (amendment C 2a) is run after the primary results, on the
+  datasets where the across-participant positive control is not above chance.

@@ -6,7 +6,8 @@ participants, train the final model with every seed, and predict the held-out re
 (3) the time-reversed data (supplement). One JSON file per (model, outer participant); finished
 files are skipped, so the run can be stopped and resumed.
 
-Example:  python scripts/run_loso.py --dataset stew --data "data/raw/STEW Dataset" --out results/stew
+Example:  python scripts/prepare_cache.py --dataset stew --data "data/raw/STEW Dataset"
+          python scripts/run_loso.py --dataset stew --out results/stew
 """
 from __future__ import annotations
 
@@ -20,7 +21,9 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tdb_eeg import config, data, graph, mechanism, models, preprocessing, surrogates, training  # noqa: E402
+from tdb_eeg import config, datasets, graph, mechanism, models, preprocessing, surrogates, training  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import prepare_cache  # noqa: E402
 
 CLASSICAL = ("bandpower", "riemann", "bandpower_mid", "qc")
 # amendment C: TDB-EEG with other step sizes h (sensitivity); everything else as in CORE_FIXED
@@ -29,36 +32,13 @@ ALL_MODELS = CLASSICAL + models.NEURAL_MODELS + ("tdb_shuffled",) + tuple(H_VARI
 SHUFFLE_SEED = 20261215
 
 
-def cache_dir(dataset: str, task: str = "workload") -> Path:
-    name = dataset if task == "workload" else f"{dataset}_{task}"
-    return Path(__file__).resolve().parents[1] / "data" / "derived" / name
-
-
-def load(dataset: str, path: str, participants, task: str = "workload"):
-    """Filtered recordings. Uses the shared float32 cache written by prepare_cache.py when present,
-    memory-mapped, so parallel workers share one copy."""
-    cdir = cache_dir(dataset, task)
-    if (cdir / "filtered.npy").exists():
-        meta = json.loads((cdir / "meta.json").read_text())
-        keep = [i for i, p in enumerate(meta["participant"]) if p in set(participants)]
-        filt = np.load(cdir / "filtered.npy", mmap_mode="r")
-        names = meta.get("name")
-        recs = [data.Recording(meta["participant"][i], meta["label"][i], meta["session"][i], None, meta["channels"],
-                               names[i] if names else None) for i in keep]
-        return recs, filt[keep] if len(keep) < len(meta["participant"]) else filt
-    if task != "workload":
-        raise FileNotFoundError(f"run prepare_cache.py --task {task} first ({cdir})")
-    if dataset == "stew":
-        recs = data.load_stew(path, participants)
-        filt = [preprocessing.filter_recording(r.x) for r in recs]
-    else:
-        recs = data.load_cogbci(path, participants)
-        filt = [preprocessing.filter_recording(
-            preprocessing.crop_center(preprocessing.resample_to_common(r.x, int(r.fs)), config.COGBCI["n_samples"]))
-            for r in recs]
-    n = {"stew": config.STEW["n_samples"], "cogbci": config.COGBCI["n_samples"]}[dataset]
-    assert all(f.shape[1] == n for f in filt)
-    return recs, np.stack(filt)
+def load(dataset: str, variant: str, participants):
+    """Filtered recordings from the shared, memory-mapped cache written by prepare_cache.py."""
+    recs, filt = prepare_cache.read_cache(dataset, variant)
+    keep = [i for i, r in enumerate(recs) if r.participant in set(participants)]
+    if len(keep) < len(recs):
+        return [recs[i] for i in keep], filt[keep]
+    return recs, filt
 
 
 def direction_inputs(x_test: np.ndarray, groups_test: np.ndarray, n_draws: int):
@@ -78,11 +58,11 @@ def direction_inputs(x_test: np.ndarray, groups_test: np.ndarray, n_draws: int):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", choices=["stew", "cogbci"], required=True)
-    ap.add_argument("--task", choices=["workload", "direction"], default="workload",
-                    help="direction = amendment C positive control: tell x+ from x- (labels 1 / 0)")
-    ap.add_argument("--data", required=True)
+    ap.add_argument("--dataset", choices=datasets.DATASETS, required=True)
+    ap.add_argument("--variant", choices=prepare_cache.VARIANTS, default="workload",
+                    help="direction = positive control: tell x+ from x- (labels 1 / 0)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--data", default="", help="unused; kept for older command lines")
     ap.add_argument("--models", default=",".join(ALL_MODELS))
     ap.add_argument("--participants", default="", help="comma list; default all")
     ap.add_argument("--outer", default="", help="only these outer folds (comma list), e.g. for a timing check")
@@ -90,17 +70,16 @@ def main():
     ap.add_argument("--flip-draws", type=int, default=20)
     ap.add_argument("--inner-folds", type=int, default=3)
     ap.add_argument("--max-epochs", type=int, default=config.MAX_EPOCHS, help="smoke tests only")
+    ap.add_argument("--reuse-selection", default="", help="results dir of the primary run: reuse its selected "
+                    "configuration and epochs per (model, fold) instead of selecting again (amendment E)")
     ap.add_argument("--worker", type=int, default=0)
     ap.add_argument("--n-workers", type=int, default=1, help="outer folds are split round-robin over workers")
     args = ap.parse_args()
     config.MAX_EPOCHS = args.max_epochs
 
-    if args.participants:
-        parts = [int(p) for p in args.participants.split(",")]
-    elif args.dataset == "stew":
-        parts = config.STEW["participants"]
-    else:
-        parts = list(range(1, config.COGBCI["n_participants"] + 1))
+    all_recs, _ = prepare_cache.read_cache(args.dataset, args.variant)
+    parts = [int(p) for p in args.participants.split(",")] if args.participants else \
+        sorted({r.participant for r in all_recs})
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
     import subprocess
@@ -111,7 +90,7 @@ def main():
         commit = "unknown"
     env = dict(commit=commit, torch=torch.__version__, numpy=np.__version__, python=sys.version.split()[0],
                device=str(torch.cuda.get_device_name(0)) if device.type == "cuda" else "cpu")
-    recs, filtered = load(args.dataset, args.data, parts, args.task)
+    recs, filtered = load(args.dataset, args.variant, parts)
     y = np.array([r.label for r in recs])
     groups = np.array([r.participant for r in recs])
     keys = [r.key for r in recs]
@@ -138,9 +117,17 @@ def main():
             tr, te = groups != test_p, groups == test_p
             plus, minus, rev = direction_inputs(fd.x[te], groups[te], args.flip_draws)
             rec = dict(model=model_name, dataset=args.dataset, outer=test_p, recordings=[keys[i] for i in np.nonzero(te)[0]],
-                       y=y[te].tolist(), protocol="v1+A+B+C", task=args.task, seeds=seeds, environment=env)
+                       y=y[te].tolist(), protocol="v1+A+B+C+D", variant=args.variant, seeds=seeds, environment=env)
+            reused = None
+            if args.reuse_selection:
+                base = "tdb" if model_name in H_VARIANTS else model_name
+                prior = json.loads((Path(args.reuse_selection) / base / f"outer_{test_p:02d}.json").read_text())
+                reused = prior["selected"]
             if kind in CLASSICAL:
-                C, table = training.select_classical(kind, filt, y, groups, train_ids, args.inner_folds)
+                if reused:
+                    C, table = reused["C"], [[["reused"], reused["C"]]]
+                else:
+                    C, table = training.select_classical(kind, filt, y, groups, train_ids, args.inner_folds)
                 feats = training.classical_features(kind, fd.x)
                 clf = training.ClassicalModel(kind, C).fit(feats[tr], y[tr])
                 pr = lambda xs: clf.predict_proba(training.classical_features(kind, xs)).tolist()
@@ -148,7 +135,10 @@ def main():
                            p_orig=[pr(fd.x[te])], p_plus=[[pr(a) for a in plus]], p_minus=[[pr(b) for b in minus]],
                            p_rev=[pr(rev)])
             else:
-                cfg, epochs, table = training.select_neural(kind, g, filt, y, groups, train_ids, device, args.inner_folds, core)
+                if reused:
+                    cfg, epochs, table = dict(width=reused["width"], lr=reused["lr"]), reused["epochs"], [["reused", [], []]]
+                else:
+                    cfg, epochs, table = training.select_neural(kind, g, filt, y, groups, train_ids, device, args.inner_folds, core)
                 steps = lambda xs: np.stack([preprocessing.to_steps(r) for r in xs]).astype(np.float32)
                 po, pp, pm, prv, fx = [], [], [], [], []
                 for s in seeds:
@@ -165,6 +155,7 @@ def main():
                            selection_table=[[c, list(k), kk] for c, k, kk in table],
                            n_parameters=models.n_parameters(models.build_model(kind, g, cfg["width"], **core)),
                            p_orig=po, p_plus=pp, p_minus=pm, p_rev=prv, flux=fx)
+            rec["selection_reused_from"] = args.reuse_selection or None
             rec["seconds"] = round(time.time() - t0, 1)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(rec))

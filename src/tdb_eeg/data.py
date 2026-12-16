@@ -115,9 +115,9 @@ def read_edf(path: str | Path) -> tuple[np.ndarray, list[str], float]:
 def _eegmat_name(label: str) -> str | None:
     """'EEG Fp1' -> 'Fp1'; non-EEG signals (EKG, references) -> None."""
     parts = label.split()
-    if len(parts) != 2 or parts[0].upper() != "EEG":
+    if len(parts) != 2 or parts[0].upper() != "EEG" or "-" in parts[1]:   # drops the A2-A1 reference
         return None
-    name = parts[1].split("-")[0]
+    name = parts[1]
     return {"FP1": "Fp1", "FP2": "Fp2", "FZ": "Fz", "CZ": "Cz", "PZ": "Pz"}.get(name.upper(), name)
 
 
@@ -134,4 +134,76 @@ def load_eegmat(edf_dir: str | Path, participants: list[int]) -> list[Recording]
             if not np.isfinite(r.x).all():
                 raise ValueError(f"non-finite values in Subject{p - 1:02d}_{suffix}")
             out.append(r)
+    return out
+
+
+# ---------------------------------------------------------------- BrainVision (no extra dependency)
+def read_brainvision_header(vhdr: str | Path) -> dict:
+    info, chans, section = {}, [], None
+    for line in Path(vhdr).read_text(errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif "=" in line and not line.startswith(";"):
+            k, v = line.split("=", 1)
+            if section == "[Channel Infos]" and k.startswith("Ch"):
+                name, _ref, res = (v.split(",") + ["", ""])[:3]
+                chans.append((name, float(res) if res.strip() else 1.0))
+            else:
+                info[k] = v
+    if info.get("DataOrientation", "MULTIPLEXED") != "MULTIPLEXED":
+        raise ValueError(f"{vhdr}: only multiplexed data are supported")
+    fmt = {"IEEE_FLOAT_32": "<f4", "INT_16": "<i2"}[info.get("BinaryFormat", "IEEE_FLOAT_32")]
+    return dict(datafile=Path(vhdr).with_name(info["DataFile"]), n=int(info["NumberOfChannels"]),
+                fs=1e6 / float(info["SamplingInterval"]), dtype=fmt,
+                names=[c[0] for c in chans], resolution=np.array([c[1] for c in chans]))
+
+
+def read_brainvision(vhdr: str | Path) -> tuple[np.ndarray, list[str], float]:
+    h = read_brainvision_header(vhdr)
+    raw = np.fromfile(h["datafile"], dtype=h["dtype"])
+    if raw.size % h["n"]:
+        raise ValueError(f"{h['datafile']}: size is not a multiple of {h['n']} channels")
+    x = raw.reshape(-1, h["n"]).T.astype(np.float64) * h["resolution"][:, None]
+    return x, h["names"], h["fs"]
+
+
+# ---------------------------------------------------------------- Wang et al. 2022 (OpenNeuro ds004148)
+WANG_CONTRASTS = {"math": {"eyesclosed": 0, "mathematic": 1}, "music": {"music": 0, "mathematic": 1}}
+
+
+def wang_files(root: str | Path, participants: list[int]):
+    root = Path(root)
+    for p in participants:
+        for ses in (1, 2, 3):
+            d = root / f"sub-{p:02d}" / f"ses-session{ses}" / "eeg"
+            for task in ("eyesclosed", "mathematic", "music"):
+                f = d / f"sub-{p:02d}_ses-session{ses}_task-{task}_eeg.vhdr"
+                if f.exists():
+                    yield p, ses, task, f
+
+
+def wang_common_channels(root, participants) -> list[str]:
+    """Channels present in every recording, in the order of the first header (headers only)."""
+    sets, first = [], None
+    for *_, f in wang_files(root, participants):
+        names = read_brainvision_header(f)["names"]
+        first = first or names
+        sets.append(set(names))
+    common = set.intersection(*sets)
+    return [c for c in first if c in common]
+
+
+def load_wang(root: str | Path, participants: list[int], contrast: str, channels: list[str]) -> list[Recording]:
+    labels = WANG_CONTRASTS[contrast]
+    out = []
+    for p, ses, task, f in wang_files(root, participants):
+        if task not in labels:
+            continue
+        x, names, fs = read_brainvision(f)
+        r = Recording(p, labels[task], ses, x[[names.index(c) for c in channels]], list(channels))
+        r.fs = fs
+        if not np.isfinite(r.x).all():
+            raise ValueError(f"non-finite values in {f}")
+        out.append(r)
     return out
