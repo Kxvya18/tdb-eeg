@@ -58,7 +58,7 @@ def _read_eeglab_from_zip(zf, set_name: str) -> tuple[np.ndarray, list[str], flo
 
 
 def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str] | None = None,
-                conditions: dict | None = None) -> list[Recording]:
+                conditions: dict | None = None, transform=None) -> list[Recording]:
     """MATB easy (label 0) and difficult (label 1) runs of every session, read directly from the
     downloaded zips (never extracted or modified). Channels are the 62 common EEG channels, in the
     order of participant 1's recording unless `channels` is given."""
@@ -76,8 +76,9 @@ def load_cogbci(zip_dir: str | Path, participants: list[int], channels: list[str
                     idx = [labels.index(c) for c in channels]
                     if not np.isfinite(x[idx]).all():
                         raise ValueError(f"non-finite values in {set_name}")
-                    out.append(Recording(p, label, session, x[idx], list(channels)))
-                    out[-1].fs = srate
+                    xx, fs_out = (transform(x[idx], srate), None) if transform else (x[idx], srate)
+                    out.append(Recording(p, label, session, xx, list(channels)))
+                    out[-1].fs = fs_out or srate
     return out
 
 
@@ -121,7 +122,7 @@ def _eegmat_name(label: str) -> str | None:
     return {"FP1": "Fp1", "FP2": "Fp2", "FZ": "Fz", "CZ": "Cz", "PZ": "Pz"}.get(name.upper(), name)
 
 
-def load_eegmat(edf_dir: str | Path, participants: list[int]) -> list[Recording]:
+def load_eegmat(edf_dir: str | Path, participants: list[int], transform=None) -> list[Recording]:
     """SubjectXX_1.edf = rest before the task (label 0), SubjectXX_2.edf = serial subtraction (label 1).
     Participants are numbered 0-35 in the files; here 1-36 (file number + 1)."""
     out = []
@@ -129,7 +130,9 @@ def load_eegmat(edf_dir: str | Path, participants: list[int]) -> list[Recording]
         for suffix, label in (("1", 0), ("2", 1)):
             x, labels, fs = read_edf(Path(edf_dir) / f"Subject{p - 1:02d}_{suffix}.edf")
             idx = [i for i, l in enumerate(labels) if _eegmat_name(l)]
-            r = Recording(p, label, 0, x[idx], [_eegmat_name(labels[i]) for i in idx])
+            if not np.isfinite(x[idx]).all():
+                raise ValueError(f"non-finite values in Subject{p - 1:02d}_{suffix}")
+            r = Recording(p, label, 0, transform(x[idx], fs) if transform else x[idx], [_eegmat_name(labels[i]) for i in idx])
             r.fs = fs
             if not np.isfinite(r.x).all():
                 raise ValueError(f"non-finite values in Subject{p - 1:02d}_{suffix}")
@@ -194,16 +197,17 @@ def wang_common_channels(root, participants) -> list[str]:
     return [c for c in first if c in common]
 
 
-def load_wang(root: str | Path, participants: list[int], contrast: str, channels: list[str]) -> list[Recording]:
+def load_wang(root: str | Path, participants: list[int], contrast: str, channels: list[str], transform=None) -> list[Recording]:
     labels = WANG_CONTRASTS[contrast]
     out = []
     for p, ses, task, f in wang_files(root, participants):
         if task not in labels:
             continue
         x, names, fs = read_brainvision(f)
-        r = Recording(p, labels[task], ses, x[[names.index(c) for c in channels]], list(channels))
-        r.fs = fs
-        if not np.isfinite(r.x).all():
+        x = x[[names.index(c) for c in channels]]
+        if not np.isfinite(x).all():
             raise ValueError(f"non-finite values in {f}")
+        r = Recording(p, labels[task], ses, transform(x, fs) if transform else x, list(channels))
+        r.fs = fs
         out.append(r)
     return out

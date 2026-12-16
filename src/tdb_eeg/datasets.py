@@ -26,35 +26,41 @@ def _steps_crop(xs: list[np.ndarray], fixed: int | None = None) -> list[np.ndarr
     return [preprocessing.crop_center(x, n) for x in xs]
 
 
-def _finish(recs, xs, fixed=None, reference=False):
-    """Resampled raw recordings -> (optional CAR) -> filter -> common length."""
-    if reference:
-        xs = [x - x.mean(axis=0, keepdims=True) for x in xs]
-    xs = [preprocessing.filter_recording(x) for x in xs]
-    return recs, np.stack(_steps_crop(xs, fixed))
+def _prep(reference: bool):
+    """Per-recording transform applied as soon as a recording is read, so raw data at the original
+    rate are never held for the whole dataset: (optional CAR) -> resample to config.FS -> filter."""
+    def f(x, fs):
+        if reference:
+            x = x - x.mean(axis=0, keepdims=True)
+        x = preprocessing.resample_to_common(x, int(round(fs)))
+        return preprocessing.filter_recording(x).astype(np.float32)
+    return f
+
+
+def _finish(recs, fixed=None):
+    xs = _steps_crop([r.x for r in recs], fixed)
+    for r in recs:
+        r.x = None
+    return recs, np.stack(xs)
 
 
 def build(name: str, root: str | Path, participants: list[int] | None = None, reference: bool = False):
-    root = Path(root)
+    root, prep = Path(root), _prep(reference)
     if name == "stew":
         recs = data.load_stew(root, participants)
-        return _finish(recs, [r.x for r in recs], config.STEW["n_samples"], reference)
+        for r in recs:
+            r.x = prep(r.x, config.FS)
+        return _finish(recs, config.STEW["n_samples"])
     if name in ("cogbci", "cogbci_nback"):
         parts = participants or list(range(1, config.COGBCI["n_participants"] + 1))
         cond = data.COGBCI_CONDITIONS if name == "cogbci" else data.COGBCI_NBACK
-        recs = data.load_cogbci(root, parts, conditions=cond)
-        xs = [preprocessing.resample_to_common(r.x, int(r.fs)) for r in recs]
-        return _finish(recs, xs, config.COGBCI["n_samples"] if name == "cogbci" else None, reference)
+        recs = data.load_cogbci(root, parts, conditions=cond, transform=prep)
+        return _finish(recs, config.COGBCI["n_samples"] if name == "cogbci" else None)
     if name == "eegmat":
-        recs = data.load_eegmat(root, participants or list(range(1, 37)))
-        xs = [preprocessing.resample_to_common(r.x, int(r.fs)) for r in recs]
-        return _finish(recs, xs, None, reference)
+        return _finish(data.load_eegmat(root, participants or list(range(1, 37)), transform=prep))
     if name in ("wang_math", "wang_music"):
-        parts = participants or list(range(1, 61))
         chans = data.wang_common_channels(root, list(range(1, 61)))
-        recs = data.load_wang(root, parts, name.split("_")[1], chans)
-        xs = [preprocessing.resample_to_common(r.x, int(r.fs)) for r in recs]
-        return _finish(recs, xs, None, reference)
+        return _finish(data.load_wang(root, participants or list(range(1, 61)), name.split("_")[1], chans, transform=prep))
     if name == "shin_nback":
         return _build_shin(root, participants or list(range(1, 27)), reference)
     raise ValueError(name)
@@ -76,10 +82,7 @@ def _build_shin(root: Path, participants, reference):
             cnt, mrk = load("cnt_nback"), load("mrk_nback")
             keep = [i for i, c in enumerate(cnt.clab) if c not in ("HEOG", "VEOG")]
             chans = [str(cnt.clab[i]) for i in keep]
-            x = cnt.x[:, keep].T.astype(np.float64)
-            if reference:
-                x = x - x.mean(axis=0, keepdims=True)
-            x = preprocessing.filter_recording(preprocessing.resample_to_common(x, int(cnt.fs)))
+            x = _prep(reference)(cnt.x[:, keep].T.astype(np.float64), cnt.fs)
             cls = np.argmax(mrk.y, axis=0)
             names = [str(c) for c in mrk.className]
             for cname, label in (("0-back session", 0), ("2-back session", 1)):
