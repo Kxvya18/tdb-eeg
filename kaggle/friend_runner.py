@@ -48,7 +48,7 @@ n_gpu = torch.cuda.device_count() or (2 if os.environ.get("TDB_RUNNER_TEST") els
 if n_gpu == 0:
     raise SystemExit("STOPPED: no GPU in this session (weekly GPU quota used up, or accelerator not set to "
                      "GPU T4 x2). Nothing was run. Press 'Save Version' again after the quota resets.")
-say(f"GPUs: {[torch.cuda.get_device_name(i) for i in range(n_gpu)]}")
+say(f"GPUs: {[torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())] or n_gpu}")
 
 # ---- 4. code (fixed commit) and data ----------------------------------------------------------------
 sh(["git", "clone", "-q", "https://github.com/Kxvya18/tdb-eeg.git", REPO])
