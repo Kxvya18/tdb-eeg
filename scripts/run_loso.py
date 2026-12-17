@@ -72,6 +72,8 @@ def main():
     ap.add_argument("--max-epochs", type=int, default=config.MAX_EPOCHS, help="smoke tests only")
     ap.add_argument("--reuse-selection", default="", help="results dir of the primary run: reuse its selected "
                     "configuration and epochs per (model, fold) instead of selecting again (amendment E)")
+    ap.add_argument("--stop-at", type=float, default=0, help="unix time: do not start a (model, outer) unit that "
+                    "would not finish by then, judged by the longest unit so far (for time-limited sessions)")
     ap.add_argument("--worker", type=int, default=0)
     ap.add_argument("--n-workers", type=int, default=1, help="outer folds are split round-robin over workers")
     args = ap.parse_args()
@@ -103,11 +105,15 @@ def main():
     out_root = Path(args.out)
     print(f"{args.dataset}: {len(recs)} recordings, {len(parts)} participants, graph n={g.n} m={g.m}, device={device}", flush=True)
 
+    longest = 0.0
     for model_name in args.models.split(","):
         for test_p in outer:
             path = out_root / model_name / f"outer_{test_p:02d}.json"
             if path.exists():
                 continue
+            if args.stop_at and time.time() + 1.1 * longest > args.stop_at:
+                print(f"stopping before {model_name} outer {test_p:02d}: not enough time left", flush=True)
+                return
             t0 = time.time()
             train_ids = [p for p in parts if p != test_p]
             filt = filtered[:, perm] if model_name == "tdb_shuffled" else filtered
@@ -159,6 +165,7 @@ def main():
             rec["seconds"] = round(time.time() - t0, 1)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(rec))
+            longest = max(longest, rec["seconds"])
             print(f"{model_name} outer {test_p:02d}: {rec['seconds']} s", flush=True)
 
 
