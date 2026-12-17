@@ -177,6 +177,51 @@ Hermitian symmetry is preserved because $\psi$ is odd. $|X_ie^{i\psi}|=|\overlin
 
 Evaluating a trained model on $x^+$ and on $x^-$ changes only the sign of the lags between electrodes. Every single-channel property, including waveform asymmetry, is identical in law. Both surrogates move the data away from the training distribution by the same amount, so the comparison is between $x^+$ and $x^-$, not against the original recording. A difference in accuracy between the two is therefore caused by direction. Plain time reversal also flips the time asymmetry within each channel, so it is reported only as a supplement.
 
+
+\section{The information ladder (amendment F)}\label{sec:ladder}
+
+Throughout, $x$ has even length $L$, DFT $X(f)\in\mathbb{C}^n$, and $0<f<L/2$ are the \emph{interior} bins. The cross-periodogram matrix is $C(f)=X(f)X(f)^{\mathsf H}$; its diagonal holds the channel periodograms, its real part is symmetric and its imaginary part antisymmetric. The phases $\psi$ of Proposition~\ref{prop:flip} are shared by all channels.
+
+\begin{proposition}[Per-channel phase surrogate]\label{prop:cph}
+Let $\phi_c(f)$, $c=1,\dots,n$, $0<f<L/2$, be independent and uniform on $(-\pi,\pi]$, with $\phi_c(0)=\phi_c(L/2)=0$ and $\phi_c(-f)=-\phi_c(f)$, and let $x^{\circ}_c=\mathrm{IDFT}\big(X_c(f)e^{i\phi_c(f)}\big)$. Then $x^{\circ}$ is real; every channel has exactly the periodogram of $x$, hence exactly its circular autocovariance at every lag; and for $c\neq d$ and every interior $f$, $\mathbb{E}\,\big[X^{\circ}_c(f)\overline{X^{\circ}_d(f)}\big]=0$.
+\end{proposition}
+
+\begin{proof}
+Oddness of $\phi_c$ keeps Hermitian symmetry, so $x^{\circ}_c$ is real, and $|X_c e^{i\phi_c}|=|X_c|$. The circular autocovariance is the inverse DFT of the periodogram, so it is unchanged. For $c\neq d$, $X^{\circ}_c\overline{X^{\circ}_d}=X_c\overline{X_d}\,e^{i(\phi_c-\phi_d)}$ and $\mathbb{E}\,e^{i(\phi_c(f)-\phi_d(f))}=\mathbb{E}\,e^{i\phi_c(f)}\;\mathbb{E}\,e^{-i\phi_d(f)}=0$.
+\end{proof}
+
+\begin{proposition}[What each surrogate retains]\label{prop:retain}
+\textup{(a)} Every draw of $x^+$ has cross-periodogram $C(f)$ at every bin, and the law of $x^+$ depends on $x$ only through $\big(C(f)\big)_{0<f<L/2}$, $X(0)$ and $X(L/2)$. \textup{(b)} The same holds for $x^-$ with $\overline{C(f)}=C(f)^{\mathsf T}$ in place of $C(f)$. \textup{(c)} Every draw of $x^{\circ}$ has the channel periodograms $|X_c(f)|^2$, and the law of $x^{\circ}$ depends on $x$ only through $\big(|X_c(f)|\big)_{c,\,0<f<L/2}$, $X(0)$ and $X(L/2)$.
+\end{proposition}
+
+\begin{proof}
+(a) The first claim is the cancellation in Proposition~\ref{prop:flip}. For the second, let $y$ have the same $C(f)$ at interior bins and the same $X(0)$, $X(L/2)$. Fix an interior $f$ with $X(f)\neq0$ and a channel $j$ with $X_j(f)\neq0$. From $C_{jj}=|X_j|^2=|Y_j|^2$, $Y_j(f)=e^{i\theta(f)}X_j(f)$ for some $\theta(f)$; from $C_{ij}=X_i\overline{X_j}=Y_i\overline{Y_j}$, $Y_i(f)=X_i(f)\overline{X_j(f)}/\overline{Y_j(f)}=e^{i\theta(f)}X_i(f)$ for every $i$. If $X(f)=0$ then $Y(f)=0$ and any $\theta(f)$ works. Hence $Y(f)e^{i\psi(f)}=X(f)e^{i(\psi(f)+\theta(f))}$. Since $\psi(f)$ are independent and uniform over interior bins, so are $\psi(f)+\theta(f)$ modulo $2\pi$, and the two sets of DFT coefficients, together with the shared bins $0$ and $L/2$ and Hermitian symmetry, have the same joint law; so do $x^+$ and $y^+$. (b) $x^-$ is $x^+$ computed from the recording with DFT $\overline{X(f)}$ at interior bins, whose cross-periodogram is $\overline{C(f)}$. (c) The same argument channel by channel: $|Y_c(f)|=|X_c(f)|$ gives $Y_c(f)=e^{i\theta_c(f)}X_c(f)$, and $\phi_c(f)+\theta_c(f)$ are independent and uniform over $c$ and interior $f$.
+\end{proof}
+
+The three surrogates therefore form a ladder. $x^{\circ}$ keeps only the channel spectra. $x^+$ keeps the full second-order cross-spectral description, including its antisymmetric (direction) part, and nothing else. The recording $x$ also holds everything beyond second order: non-Gaussian waveform shape, bursts and non-stationarity. $x^-$ differs from $x^+$ only in the sign of the antisymmetric part.
+
+\begin{corollary}[Exact invariances]\label{cor:inv}
+\textup{(a)} A feature that is a function of the full-length channel periodograms (and of the bins $0$, $L/2$) takes the same value on $x^{\circ}$ and on $x$. \textup{(b)} The mean-removed full-recording covariance $S=\frac1L\sum_t \tilde x(t)\tilde x(t)^{\mathsf T}$ takes the same value on $x$, $x^+$ and $x^-$; so do the Riemannian tangent-space features, which are a function of $S$. On $x^{\circ}$, $S$ keeps its diagonal, and for $i\neq j$, $\mathbb{E}\,S^{\circ}_{ij}=\frac{1}{L^2}X_i(L/2)X_j(L/2)$.
+\end{corollary}
+
+\begin{proof}
+(a) is Proposition~\ref{prop:retain}(c) applied pointwise. (b) By Parseval and mean removal, which sets bin $0$ to zero, $S_{ij}=\frac{1}{L^2}\sum_{f=1}^{L-1}X_i(f)\overline{X_j(f)}=\frac{1}{L^2}\big[2\sum_{0<f<L/2}\mathrm{Re}\,C_{ij}(f)+C_{ij}(L/2)\big]$. This depends on $\mathrm{Re}\,C$ and the Nyquist bin only, which $x^\pm$ keep. For $x^{\circ}$ the diagonal follows from (a); the off-diagonal expectation follows from Proposition~\ref{prop:cph} and the fixed Nyquist bin.
+\end{proof}
+
+\begin{remark}[Band power is not exactly invariant]\label{rem:welch}
+Welch band power averages periodograms of tapered segments, which the surrogates do not keep. For a segment with taper $w$ and DFT kernel $W$, the expectation over $\psi$ (or $\phi_c$) of the segment periodogram of channel $c$ at frequency $\nu$ is $\frac{1}{L^2}\sum_f|X_c(f)|^2|W(\nu-f)|^2$ plus terms from bins $0$ and $L/2$: the cross terms vanish because $\mathbb{E}\,e^{i(\psi(f)-\psi(g))}=0$ for interior $f\neq\pm g$, and $\mathbb{E}\,e^{2i\psi(f)}=0$. This is a smoothed full-length periodogram, close to the Welch estimate of $x$ when the spectrum of $x$ is stable across segments, but not equal to it. No invariance of band power is claimed; its change under each surrogate is reported.
+\end{remark}
+
+\begin{definition}[Reliance on each rung]\label{def:reliance}
+For a model trained on original recordings, let $A(\cdot)$ be its test AUC, with probabilities averaged over seeds and $A$ on a surrogate averaged over its draws. Then
+\[
+A(x)-\tfrac12=\underbrace{\big[A(x^{\circ})-\tfrac12\big]}_{R_{\mathrm{spec}}}+\underbrace{\big[A(x^{+})-A(x^{\circ})\big]}_{R_{\mathrm{cross}}}+\underbrace{\big[A(x)-A(x^{+})\big]}_{R_{\mathrm{beyond}}},
+\]
+and the direction reliance $R_{\mathrm{dir}}$ is the flip effect of Proposition~\ref{prop:flip}.
+\end{definition}
+
+The identity is exact by construction. $R_{\mathrm{dir}}$ compares two surrogates that are equally far from the training distribution (Proposition~\ref{prop:flip}). $R_{\mathrm{cross}}$ and $R_{\mathrm{beyond}}$ compare against the original or a different surrogate, so they measure the \emph{reliance} of a trained model on a rung, not the information the rung contains: a model can also lose accuracy on a surrogate because the surrogate is unlike its training data. Corollary~\ref{cor:inv} gives exact reference points: the Riemannian model has $R_{\mathrm{beyond}}=0$ and $R_{\mathrm{dir}}=0$ by construction, and a per-channel spectral model has $R_{\mathrm{cross}}+R_{\mathrm{beyond}}=0$ whenever its features are full-length periodograms.
+
 \begin{thebibliography}{9}
 \bibitem{nolte2004} G.~Nolte, O.~Bai, L.~Wheaton, Z.~Mari, S.~Vorbach and M.~Hallett, ``Identifying true brain interaction from EEG data using the imaginary part of coherency,'' \emph{Clinical Neurophysiology}, 115(10):2292--2307, 2004.
 \bibitem{percival1993} D.~B.~Percival and A.~T.~Walden, \emph{Spectral Analysis for Physical Applications}, Cambridge University Press, 1993.

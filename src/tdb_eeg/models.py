@@ -220,7 +220,63 @@ class SequenceModel(nn.Module):
         return self.head(self.features(x))
 
 
-NEURAL_MODELS = ("graph_free", "temporal_gcn", "temporal_gcn_anti", "tdb", "tdb_energy_only", "hybrid", "hybrid_blind")
+class EEGNetStep(nn.Module):
+    """EEGNet (Lawhern et al. 2018) on one 3-s step at 128 Hz: temporal conv (64 taps = 0.5 s), depthwise
+    spatial conv (D = 2), separable conv, average pooling 4 and 8, dropout 0.25. F1 = width // 2, F2 = D F1."""
+
+    def __init__(self, n: int, width: int, dropout: float = 0.25):
+        super().__init__()
+        f1, d = max(4, width // 2), 2
+        f2 = f1 * d
+        self.net = nn.Sequential(
+            nn.Conv2d(1, f1, (1, 64), padding=(0, 32), bias=False), nn.BatchNorm2d(f1),
+            nn.Conv2d(f1, f1 * d, (n, 1), groups=f1, bias=False), nn.BatchNorm2d(f1 * d), nn.ELU(),
+            nn.AvgPool2d((1, 4)), nn.Dropout(dropout),
+            nn.Conv2d(f1 * d, f1 * d, (1, 16), padding=(0, 8), groups=f1 * d, bias=False),
+            nn.Conv2d(f1 * d, f2, 1, bias=False), nn.BatchNorm2d(f2), nn.ELU(),
+            nn.AvgPool2d((1, 8)), nn.Dropout(dropout), nn.Flatten())
+        self.n_out = f2 * 12   # 384 samples -> 385 after conv1 -> 96 -> 97 -> 12
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.net(x)
+
+
+class ShallowStep(nn.Module):
+    """ShallowConvNet (Schirrmeister et al. 2017) on one 3-s step at 128 Hz: temporal conv 13 taps (25 at
+    250 Hz), spatial conv, batch norm, square, average pooling 38 / stride 8 (75 / 15 at 250 Hz), log,
+    dropout 0.5. Filters = width + width // 4 (20 or 40, the published value)."""
+
+    def __init__(self, n: int, width: int, dropout: float = 0.5):
+        super().__init__()
+        f = width + width // 4
+        self.conv = nn.Sequential(nn.Conv2d(1, f, (1, 13)), nn.Conv2d(f, f, (n, 1), bias=False), nn.BatchNorm2d(f))
+        self.pool = nn.AvgPool2d((1, 38), stride=(1, 8))
+        self.drop = nn.Dropout(dropout)
+        self.n_out = f * 42    # 384 -> 372 after conv -> 42 pooled
+
+    def forward(self, x: Tensor) -> Tensor:
+        z = self.pool(self.conv(x) ** 2)
+        return self.drop(torch.log(torch.clamp(z, min=1e-6))).flatten(1)
+
+
+class StepCNN(nn.Module):
+    """A standard EEG network applied to every 3-s step; step features are averaged over the recording,
+    then the shared head gives one logit (as for the other neural models)."""
+
+    def __init__(self, net: nn.Module):
+        super().__init__()
+        self.net, self.head = net, Head(net.n_out)
+
+    def features(self, x: Tensor) -> Tensor:
+        b, w, n, s = x.shape
+        return self.net(x.reshape(b * w, 1, n, s)).reshape(b, w, -1).mean(1)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.head(self.features(x))
+
+
+NEURAL_MODELS = ("graph_free", "temporal_gcn", "temporal_gcn_anti", "tdb", "tdb_energy_only", "hybrid", "hybrid_blind",
+                 "eegnet", "shallow")
 DIRECTION_AWARE = {"tdb", "temporal_gcn_anti", "hybrid"}
 
 
@@ -238,6 +294,10 @@ def build_model(kind: str, graph: SensorGraph, width: int, h: float = 0.1, lam: 
         return SequenceModel(enc, DiracCore(graph, p, h, lam), 2 * p, kind)
     if kind in ("hybrid", "hybrid_blind"):
         return HybridModel(graph, p, h, lam, flux=kind == "hybrid")
+    if kind == "eegnet":
+        return StepCNN(EEGNetStep(n, p))
+    if kind == "shallow":
+        return StepCNN(ShallowStep(n, p))
     raise ValueError(kind)
 
 

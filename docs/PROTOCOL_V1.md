@@ -220,3 +220,50 @@ Running every model on every dataset and variant with full selection would take 
   selection, not any test data protection: selection was already done on training participants only.
 - The within-participant capability test (amendment C 2a) is run after the primary results, on the
   datasets where the across-participant positive control is not above chance.
+
+## Amendment F (17 December 2026, before any confirmatory result; only STEW results have been seen)
+
+**Wider question.** The study asks what information EEG workload decoders rely on, not only whether
+direction helps. The theory (Propositions 4-5, Corollary 3, Definition 1 of `theory/theory.tex`) defines
+an exact ladder of test-time surrogates: the per-channel phase surrogate x° keeps only the channel
+spectra; the shared-phase surrogate x+ keeps the full second-order cross-spectral description and
+nothing else; the flip x- reverses only its antisymmetric (direction) part; the recording itself also
+holds everything beyond second order.
+
+**Primary measures**, for every model on every confirmatory task, from models trained on the original
+recordings: R_spec = A(x°) - 1/2, R_cross = A(x+) - A(x°), R_beyond = A(x) - A(x+) (A = test AUC,
+probabilities averaged over seeds, surrogate AUCs averaged over 20 draws), and the direction reliance
+of Proposition 3 (balanced accuracy on x+ minus x-, as in v1; its AUC form is also reported). Each with a
+95% participant-cluster bootstrap interval (10,000 resamples), a two-sided bootstrap p-value for
+R != 0 with Holm correction across models within each task and rung, and a TOST equivalence decision
+(90% interval inside +-0.02 AUC) for any claim that a model does not rely on a rung.
+x° draws are seeded by (participant, draw, 11); the x+ / x- draws are exactly those of v1.
+
+**Reading the measures.** R_dir compares two equally shifted surrogates. R_cross and R_beyond are
+reliance of a trained model, not information content, because a surrogate can also be unlike the
+training data. Corollary 3 gives exact reference points that every run must reproduce (a failure is a
+bug, not a result): the Riemannian model has R_beyond = 0 and R_dir = 0 exactly.
+
+**Positive controls** (trained, full selection, 5 seeds): three variants in which the two classes are
+two versions of the same recording that differ in one rung only (one draw per recording, seed 99):
+direction (x+ vs x-, unchanged from amendment C), cross (x+ vs x°) and beyond (x vs x+). They show
+whether each model *can* use a rung when it carries the label. Run on STEW, Mental Arithmetic and
+Shin N-back, for band power, Riemannian, graph-free, EEGNet, TDB-EEG and hybrid. The direction
+control on COG-BCI and Wang (amendment E) is dropped: it repeats the same capability question at a
+much larger cost.
+
+**Two standard baselines** are added to every primary run so the audit covers networks the field uses:
+EEGNet (F1 = width/2, D = 2, temporal kernel 64 = 0.5 s) and ShallowConvNet (width + width/4 filters,
+temporal kernel 13 and pooling 38 / 8, the published values rescaled to 128 Hz), each applied to every
+3-s step with step features averaged, the shared head, and the same grid, selection and seeds. They are
+not parameter-matched; their parameter counts are reported.
+
+**Datasets.** STEW is the development dataset: every STEW result so far was seen while designing this
+amendment. It is rerun in full under this amendment (results/stew_f) and reported as development.
+The confirmatory tasks are Mental Arithmetic, Shin N-back, COG-BCI MATB, COG-BCI N-back, Wang
+arithmetic and Wang music. Nothing in this protocol changes after the first confirmatory result.
+Cross-dataset summaries (secondary): for each model and rung, the sign of the estimate on each
+confirmatory task and a DerSimonian-Laird random-effects mean.
+
+**Earlier hypotheses.** H1-H3 and amendments B-E remain as specified and are reported as secondary
+analyses.

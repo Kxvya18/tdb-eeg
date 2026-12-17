@@ -127,3 +127,29 @@ def direction_pairs(recs, filtered: np.ndarray, seed: int = 99):
             out_recs.append(data.Recording(r.participant, lab, r.session, None, r.channels, f"{r.key}_{tag}"))
             out_x.append(z)
     return out_recs, np.stack(out_x)
+
+
+LADDER_CONTROLS = {
+    # variant: (label-1 version, label-0 version); the two differ only in the named rung (Proposition 5)
+    "direction": ("plus", "minus"),   # sign of the antisymmetric cross-spectrum
+    "cross": ("plus", "cph"),         # cross-channel second-order structure beyond the channel spectra
+    "beyond": ("orig", "plus"),       # everything beyond the full second-order description
+}
+
+
+def ladder_pairs(recs, filtered: np.ndarray, variant: str, seed: int = 99):
+    """Positive controls of amendments C 2b and F: each recording gives two versions that differ only in
+    one rung of the ladder; one draw seeded by the recording's position, so every pair is reproducible.
+    'direction' reproduces direction_pairs exactly."""
+    one, zero = LADDER_CONTROLS[variant]
+    out_recs, out_x = [], []
+    for i, (r, x) in enumerate(zip(recs, filtered)):
+        x = np.asarray(x, dtype=np.float64)
+        xp, xm = surrogates.flip_pair(x, np.random.default_rng([seed, i]))
+        v = dict(orig=x, plus=xp, minus=xm)
+        if "cph" in (one, zero):
+            v["cph"] = surrogates.channel_phase(x, np.random.default_rng([seed, i, 1]))
+        for lab, tag in ((1, one), (0, zero)):
+            out_recs.append(data.Recording(r.participant, lab, r.session, None, r.channels, f"{r.key}_{tag}"))
+            out_x.append(v[tag].astype(np.float32))
+    return out_recs, np.stack(out_x)

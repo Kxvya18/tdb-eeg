@@ -1,6 +1,8 @@
-"""Analysis of finished runs (protocol v1 + amendment A): performance with participant-cluster
-bootstrap intervals, H1 paired comparisons (Holm), H2 direction-flip test, time-reversal
-supplement and the H3 flux check. Reads results/<dataset>/<model>/outer_*.json only.
+"""Analysis of finished runs (protocol v1 + amendments A-F): performance with participant-cluster
+bootstrap intervals; the information ladder of amendment F (reliance on channel spectra, cross-channel
+second-order structure, structure beyond second order, and direction; Definition 1 of the theory), with
+Holm correction across models per rung and TOST equivalence at +-0.02; H1 paired comparisons (Holm);
+time-reversal supplement and the H3 flux check. Reads results/<dataset>/<model>/outer_*.json only.
 
 Example:  python scripts/analyze.py --results results/stew --out results/stew_summary.json
 """
@@ -25,21 +27,63 @@ def load_model(d: Path):
     files = sorted(d.glob("outer_*.json"))
     if not files:
         return None
-    keys, y, p, pp, pm, pr, flux = [], [], [], [], [], [], []
+    keys, y, p, pp, pm, pc, pr, flux, groups = [], [], [], [], [], [], [], [], []
     for f in files:
         r = json.loads(f.read_text())
         keys += r["recordings"]
         y += r["y"]
+        groups += [int(r["outer"])] * len(r["y"])
+        if "p_cph" in r and r["p_cph"] and len(r["p_cph"][0]):
+            pc.append(np.mean(r["p_cph"], axis=0))
         p.append(np.mean(r["p_orig"], axis=0))                      # average over seeds
         pp.append(np.mean(r["p_plus"], axis=0))                      # (draws, R)
         pm.append(np.mean(r["p_minus"], axis=0))
         pr.append(np.mean(r["p_rev"], axis=0))
         for fx in r.get("flux", []):
             flux.append((np.array(fx["observed"]), np.array(fx["predicted"])))
-    groups = np.array([int(k[1:3]) for k in keys])
     return dict(keys=keys, y=np.array(y), p=np.concatenate(p), pp=np.concatenate(pp, axis=1),
-                pm=np.concatenate(pm, axis=1), pr=np.concatenate(pr), groups=groups, flux=flux,
-                n_outer=len(files))
+                pm=np.concatenate(pm, axis=1), pr=np.concatenate(pr), groups=np.array(groups), flux=flux,
+                pc=np.concatenate(pc, axis=1) if len(pc) == len(files) else None, n_outer=len(files))
+
+
+MARGIN = 0.02     # equivalence margin (amendment C), in AUC units for the ladder
+
+
+def auc_rows(y: np.ndarray, P: np.ndarray) -> np.ndarray:
+    """AUC of every row of P (draws x recordings) against labels y, by the rank (Mann-Whitney) formula."""
+    from scipy.stats import rankdata
+    P = np.atleast_2d(P)
+    pos, n1 = y == 1, int(np.sum(y == 1))
+    n0 = len(y) - n1
+    if n1 == 0 or n0 == 0:
+        return np.full(len(P), np.nan)
+    r = rankdata(P, axis=1)
+    return (r[:, pos].sum(1) - n1 * (n1 + 1) / 2) / (n1 * n0)
+
+
+def ladder(m, n_boot: int) -> dict | None:
+    """Definition 1: R_spec = A(x_cph) - 1/2, R_cross = A(x+) - A(x_cph), R_beyond = A(x) - A(x+); surrogate
+    AUCs are averaged over draws. Each with a 95% and a 90% participant-cluster bootstrap interval, a
+    two-sided bootstrap p-value for R != 0, and TOST equivalence (90% CI inside +-MARGIN)."""
+    if m["pc"] is None:
+        return None
+    y, p, g = m["y"], m["p"], m["groups"]
+    stats = {
+        "R_spec": lambda i: float(np.nanmean(auc_rows(y[i], m["pc"][:, i]))) - 0.5,
+        "R_cross": lambda i: float(np.nanmean(auc_rows(y[i], m["pp"][:, i])) - np.nanmean(auc_rows(y[i], m["pc"][:, i]))),
+        "R_beyond": lambda i: float(auc_rows(y[i], p[i])[0] - np.nanmean(auc_rows(y[i], m["pp"][:, i]))),
+        "R_dir_auc": lambda i: float(np.nanmean(auc_rows(y[i], m["pp"][:, i])) - np.nanmean(auc_rows(y[i], m["pm"][:, i]))),
+    }
+    out = {}
+    for k, f in stats.items():
+        dist = ev.cluster_bootstrap(g, f, n_boot, seed=hash(k) % 1000)
+        dist = dist[np.isfinite(dist)]
+        lo90, hi90 = np.percentile(dist, [5, 95])
+        out[k] = dict(estimate=f(np.arange(len(y))), ci95=[float(np.percentile(dist, 2.5)), float(np.percentile(dist, 97.5))],
+                      ci90=[float(lo90), float(hi90)],
+                      p_value=float(min(1.0, 2 * min(np.mean(dist <= 0), np.mean(dist >= 0)))),
+                      equivalent_to_zero=bool(-MARGIN < lo90 and hi90 < MARGIN))
+    return out
 
 
 def ci(groups, stat, n_boot, seed=0):
@@ -60,6 +104,7 @@ def summarize(m, n_boot):
     out["flip_mean_abs_prob_change"] = float(np.mean(np.abs(m["pp"] - m["pm"])))
     out["reversal_bacc_orig_minus_rev"] = ev.balanced_accuracy(y, p) - ev.balanced_accuracy(y, m["pr"])
     out["reversal_mean_abs_prob_change"] = float(np.mean(np.abs(p - m["pr"])))
+    out["ladder"] = ladder(m, n_boot)
     return out
 
 
@@ -121,6 +166,11 @@ def main():
             comps[k]["p_holm"] = adj[k]
         report["H1"]["hybrid_vs_controls"] = comps
         report["H1"].pop("hybrid", None)
+    report["ladder_holm"] = {}
+    for rung in ("R_spec", "R_cross", "R_beyond", "R_dir_auc"):
+        ps = {k: v["ladder"][rung]["p_value"] for k, v in report["models"].items() if v.get("ladder")}
+        if ps:
+            report["ladder_holm"][rung] = ev.holm(ps)
     for k in ("tdb", "hybrid"):
         if k in models and models[k]["flux"]:
             report["H3"][k] = flux_agreement(models[k]["flux"], n_perm=2000)
@@ -132,6 +182,18 @@ def main():
         print(f"{k:22s} {s['n_outer']:5d} {b['estimate']:.3f} [{b['ci95'][0]:.3f},{b['ci95'][1]:.3f}]   "
               f"{u['estimate']:.3f} [{u['ci95'][0]:.3f},{u['ci95'][1]:.3f}]   "
               f"{f['estimate']:+.3f} [{f['ci95'][0]:+.3f},{f['ci95'][1]:+.3f}]   {s['flip_mean_abs_prob_change']:9.4f} {s['reversal_bacc_orig_minus_rev']:+8.3f}")
+    if report["ladder_holm"]:
+        print(f"\nInformation ladder (AUC units; * Holm p<0.05; = equivalent to zero at +-{MARGIN})")
+        print(f"{'model':22s} " + " ".join(f"{r:>26s}" for r in ("R_spec", "R_cross", "R_beyond", "R_dir_auc")))
+        for k, s_ in report["models"].items():
+            L = s_.get("ladder")
+            if not L:
+                continue
+            cells = []
+            for r in ("R_spec", "R_cross", "R_beyond", "R_dir_auc"):
+                e = L[r]; mark = "*" if report["ladder_holm"][r][k] < 0.05 else ("=" if e["equivalent_to_zero"] else " ")
+                cells.append(f"{e['estimate']:+.3f} [{e['ci95'][0]:+.3f},{e['ci95'][1]:+.3f}]{mark}")
+            print(f"{k:22s} " + " ".join(f"{c:>26s}" for c in cells))
     for aw, comps in report["H1"].items():
         print(f"\nH1 {aw} minus:")
         for bl, c in comps.items():

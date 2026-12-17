@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tdb_eeg import data, datasets  # noqa: E402
 
-VARIANTS = ("workload", "car", "direction", "dens32", "dens19", "dens14")
+VARIANTS = ("workload", "car", "direction", "cross", "beyond", "dens32", "dens19", "dens14")
 
 
 def cache_dir(dataset: str, variant: str = "workload") -> Path:
@@ -52,8 +52,8 @@ def main():
         recs, x = datasets.build(a.dataset, a.data, reference=a.variant == "car")
     else:
         base, xb = read_cache(a.dataset)
-        if a.variant == "direction":
-            recs, x = datasets.direction_pairs(base, xb)
+        if a.variant in datasets.LADDER_CONTROLS:
+            recs, x = datasets.ladder_pairs(base, xb, a.variant)
         else:
             keep = datasets.density_subset(base[0].channels, a.variant)
             idx = [base[0].channels.index(c) for c in keep]

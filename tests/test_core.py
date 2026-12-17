@@ -183,3 +183,25 @@ def test_hybrid_models_run_and_blind_control_differs_only_in_flux():
     h, hb = models.build_model("hybrid", STEW_G, 16), models.build_model("hybrid_blind", STEW_G, 16)
     assert h(x).shape == (2,) and hb(x).shape == (2,)
     assert models.n_parameters(h) - models.n_parameters(hb) == STEW_G.m * 16 * 34   # per flux feature: 2 LayerNorm + 32 Linear weights
+
+
+
+def test_channel_phase_keeps_periodograms_and_breaks_cross_phase():
+    from tdb_eeg import surrogates
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal((4, 512)); x[1] = np.roll(x[0], 2)
+    X = np.fft.rfft(x, axis=1)
+    c = surrogates.channel_phase(x, np.random.default_rng(1))
+    assert np.allclose(np.abs(np.fft.rfft(c, axis=1)), np.abs(X))
+    assert abs(np.corrcoef(c[0], np.roll(c[1], -2))[0, 1]) < 0.3     # the lagged copy is no longer a copy
+    a, _ = surrogates.flip_pair(x, np.random.default_rng(1))
+    assert np.allclose(features.covariance(a), features.covariance(x))  # Corollary 3: x+ keeps covariance
+
+
+def test_standard_baselines_build_and_train_shapes():
+    import torch
+    from tdb_eeg import models
+    for kind in ("eegnet", "shallow"):
+        m = models.build_model(kind, STEW_G, 16)
+        out = m(torch.randn(3, 4, STEW_G.n, 384))
+        assert out.shape == (3,)

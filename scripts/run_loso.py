@@ -41,19 +41,34 @@ def load(dataset: str, variant: str, participants):
     return recs, filt
 
 
-def direction_inputs(x_test: np.ndarray, groups_test: np.ndarray, n_draws: int):
-    """Surrogate pairs seeded by participant and draw, so every model sees identical surrogates."""
-    plus, minus = [], []
-    for d in range(n_draws):
-        pp, mm = [], []
-        for x, g in zip(x_test, groups_test):
-            a, b = surrogates.flip_pair(x, np.random.default_rng([int(g), d, 7]))
-            pp.append(a)
-            mm.append(b)
-        plus.append(np.stack(pp))
-        minus.append(np.stack(mm))
-    rev = np.stack([surrogates.time_reverse(x) for x in x_test])
-    return plus, minus, rev
+class Surrogates:
+    """Test-time surrogates (the information ladder, amendment F), made on demand and in float32 so memory
+    stays bounded on long recordings. Seeded by participant and draw, so every model sees identical
+    surrogates; the flip draws are exactly those of protocol v1.
+      plus(d), minus(d): Proposition 3 pair (shared phases; minus reverses every inter-channel lag)
+      cph(d): Proposition 4 per-channel phase surrogate
+      rev: time reversal (supplement)"""
+
+    def __init__(self, x_test: np.ndarray, groups_test: np.ndarray, n_draws: int):
+        self.x, self.g, self.n_draws = x_test, groups_test, n_draws
+        self.rev = np.stack([surrogates.time_reverse(x) for x in x_test]).astype(np.float32)
+
+    def pair(self, d: int):
+        pp, mm = zip(*[surrogates.flip_pair(x, np.random.default_rng([int(g), d, 7])) for x, g in zip(self.x, self.g)])
+        return np.stack(pp).astype(np.float32), np.stack(mm).astype(np.float32)
+
+    def cph(self, d: int):
+        return np.stack([surrogates.channel_phase(x, np.random.default_rng([int(g), d, 11]))
+                         for x, g in zip(self.x, self.g)]).astype(np.float32)
+
+    def predict_all(self, pred):
+        """pred: test array -> list of probabilities. Returns (p_plus, p_minus, p_cph) over draws."""
+        pp, pm, pc = [], [], []
+        for d in range(self.n_draws):
+            a, b = self.pair(d)
+            pp.append(pred(a)); pm.append(pred(b))
+            pc.append(pred(self.cph(d)))
+        return pp, pm, pc
 
 
 def main():
@@ -121,9 +136,9 @@ def main():
             core = dict(training.CORE_FIXED, h=H_VARIANTS[model_name]) if model_name in H_VARIANTS else dict(training.CORE_FIXED)
             fd = training.FoldData.build(filt, y, groups, train_ids)
             tr, te = groups != test_p, groups == test_p
-            plus, minus, rev = direction_inputs(fd.x[te], groups[te], args.flip_draws)
+            sur = Surrogates(fd.x[te], groups[te], args.flip_draws)
             rec = dict(model=model_name, dataset=args.dataset, outer=test_p, recordings=[keys[i] for i in np.nonzero(te)[0]],
-                       y=y[te].tolist(), protocol="v1+A+B+C+D", variant=args.variant, seeds=seeds, environment=env)
+                       y=y[te].tolist(), protocol="v1+A+B+C+D+F", variant=args.variant, seeds=seeds, environment=env)
             reused = None
             if args.reuse_selection:
                 base = "tdb" if model_name in H_VARIANTS else model_name
@@ -137,30 +152,31 @@ def main():
                 feats = training.classical_features(kind, fd.x)
                 clf = training.ClassicalModel(kind, C).fit(feats[tr], y[tr])
                 pr = lambda xs: clf.predict_proba(training.classical_features(kind, xs)).tolist()
+                pp, pm, pc = sur.predict_all(pr)
                 rec.update(selected=dict(C=C), selection_table=[[list(k), c] for k, c in table],
-                           p_orig=[pr(fd.x[te])], p_plus=[[pr(a) for a in plus]], p_minus=[[pr(b) for b in minus]],
-                           p_rev=[pr(rev)])
+                           p_orig=[pr(fd.x[te])], p_plus=[pp], p_minus=[pm], p_cph=[pc], p_rev=[pr(sur.rev)])
             else:
                 if reused:
                     cfg, epochs, table = dict(width=reused["width"], lr=reused["lr"]), reused["epochs"], [["reused", [], []]]
                 else:
                     cfg, epochs, table = training.select_neural(kind, g, filt, y, groups, train_ids, device, args.inner_folds, core)
                 steps = lambda xs: np.stack([preprocessing.to_steps(r) for r in xs]).astype(np.float32)
-                po, pp, pm, prv, fx = [], [], [], [], []
+                po, pp, pm, pc, prv, fx = [], [], [], [], [], []
                 for s in seeds:
                     m, _, _ = training.fit_neural(kind, g, cfg, fd.steps[tr], y[tr], s, device, epochs=epochs, core=core)
                     pred = lambda xs: training.predict_neural(m, steps(xs), device).tolist()
                     po.append(pred(fd.x[te]))
-                    pp.append([pred(a) for a in plus])
-                    pm.append([pred(b) for b in minus])
-                    prv.append(pred(rev))
-                    if kind in ("tdb", "hybrid") and plus:   # H3 flux check on the first surrogate draw
-                        o, q = mechanism.flux_and_prediction(m, steps(plus[0]), steps(minus[0]), device)
+                    a, b, c = sur.predict_all(pred)
+                    pp.append(a); pm.append(b); pc.append(c)
+                    prv.append(pred(sur.rev))
+                    if kind in ("tdb", "hybrid") and sur.n_draws:   # H3 flux check on the first surrogate draw
+                        a0, b0 = sur.pair(0)
+                        o, q = mechanism.flux_and_prediction(m, steps(a0), steps(b0), device)
                         fx.append(dict(observed=o.tolist(), predicted=q.tolist()))
                 rec.update(selected=dict(cfg, epochs=epochs, **core),
                            selection_table=[[c, list(k), kk] for c, k, kk in table],
                            n_parameters=models.n_parameters(models.build_model(kind, g, cfg["width"], **core)),
-                           p_orig=po, p_plus=pp, p_minus=pm, p_rev=prv, flux=fx)
+                           p_orig=po, p_plus=pp, p_minus=pm, p_cph=pc, p_rev=prv, flux=fx)
             rec["selection_reused_from"] = args.reuse_selection or None
             rec["seconds"] = round(time.time() - t0, 1)
             path.parent.mkdir(parents=True, exist_ok=True)
