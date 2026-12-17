@@ -3,11 +3,13 @@ attached private dataset, and runs run_loso.py with one worker per GPU. Finished
 in /kaggle/working/results/<out> and are copied back into the NForce results folder afterwards; a fold in
 progress at the time limit is simply rerun next session (finished files are skipped)."""
 import glob, os, subprocess, sys, time
+T_START = time.time()
 
 COMMIT = "__COMMIT__"
 DATASET, VARIANT, MODELS, OUT = "__DATASET__", "__VARIANT__", "__MODELS__", "__OUT__"
 OUTER = "__OUTER__"            # comma list of outer folds still to do ('' = all)
-BUDGET_S = 11.3 * 3600         # stop cleanly before Kaggle's 12-hour limit so outputs are saved
+BUDGET_S = 11.4 * 3600         # stop any unit still running, before Kaggle's 12-hour limit, so outputs are saved
+START_S = 11.0 * 3600          # do not start a unit that would not finish by then (run_loso --stop-at)
 
 repo = "/tmp/tdb-eeg"
 subprocess.run(["git", "clone", "-q", "https://github.com/Kxvya18/tdb-eeg.git", repo], check=True)
@@ -25,15 +27,16 @@ print("GPUs:", n_gpu, [torch.cuda.get_device_name(i) for i in range(torch.cuda.d
 out = f"/kaggle/working/results/{OUT}"
 os.makedirs("/kaggle/working/logs", exist_ok=True)
 procs = []
+stop_at = T_START + START_S
 for w in range(n_gpu):
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(w), OMP_NUM_THREADS="2")
     cmd = [sys.executable, f"{repo}/scripts/run_loso.py", "--dataset", DATASET, "--variant", VARIANT,
-           "--out", out, "--models", MODELS, "--worker", str(w), "--n-workers", str(n_gpu)]
+           "--out", out, "--models", MODELS, "--worker", str(w), "--n-workers", str(n_gpu), "--stop-at", str(stop_at)]
     if OUTER:
         cmd += ["--outer", OUTER]
     log = open(f"/kaggle/working/logs/w{w}.log", "w")
     procs.append(subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT))
-t0 = time.time()
+t0 = T_START
 while any(p.poll() is None for p in procs) and time.time() - t0 < BUDGET_S:
     time.sleep(60)
 for p in procs:
